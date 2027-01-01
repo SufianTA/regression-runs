@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: SufianTA/ocw-studio
-          ref: 1a147b40ad06ebef4f7a89af01f3206780ab9064
+          ref: 15840b5d457d87a239194f5341be0c09038f1cc3
           fetch-depth: 12
           persist-credentials: false
       - name: Check base
