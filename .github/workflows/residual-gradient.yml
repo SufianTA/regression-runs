@@ -1,0 +1,98 @@
+name: Check expanded and shared PyTorch gradients in the padding helper
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/residual-gradient.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: mit-han-lab/Block-Sparse-Attention
+          ref: 49d6c39e4dc0303442cda3bb758b3925d4399c49
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+      - name: Reproduce the expanded view error and mutation of the upstream gradient
+        run: |
+          python -m pip install pytest 'numpy<2' einops
+          python -m pip install torch==2.3.0 --index-url https://download.pytorch.org/whl/cpu
+          cat > block_sparse_tests/test_bert_padding.py <<'PYTEST'
+          from pathlib import Path
+          from runpy import run_path
+
+          import torch
+
+
+          # Exercise the pure PyTorch helper without loading the CUDA extension.
+          padding = run_path(str(Path(__file__).resolve().parents[1] / "block_sparse_attn" / "bert_padding.py"))
+          index_first_axis_residual = padding["index_first_axis_residual"]
+
+
+          def test_residual_sum_backward():
+              x = torch.randn(3, 2, requires_grad=True)
+              rows = torch.tensor([2, 0, 2])
+              selected, residual = index_first_axis_residual(x, rows)
+              (selected.sum() + residual.sum()).backward()
+              torch.testing.assert_close(x.grad, torch.tensor([[2., 2.], [1., 1.], [3., 3.]]))
+
+
+          def test_backward_preserves_supplied_residual_gradient():
+              x = torch.randn(3, 2, requires_grad=True)
+              selected, residual = index_first_axis_residual(x, torch.tensor([1]))
+              incoming = torch.ones_like(x)
+              torch.autograd.backward((selected, residual), (torch.ones_like(selected), incoming))
+              torch.testing.assert_close(incoming, torch.ones_like(x))
+              torch.testing.assert_close(x.grad, torch.tensor([[1., 1.], [2., 2.], [1., 1.]]))
+          PYTEST
+          rc=0
+          python -m pytest -q block_sparse_tests/test_bert_padding.py >before.txt 2>&1 || rc=$?
+          cat before.txt
+          test "$rc" = 1
+          grep -F '2 failed' before.txt
+          grep -F 'single memory location' before.txt
+          grep -F 'Mismatched elements' before.txt
+      - name: Verify gradient accumulation without writing into the residual input
+        run: |
+          git apply - <<'PATCH'
+          --- a/block_sparse_attn/bert_padding.py
+          +++ b/block_sparse_attn/bert_padding.py
+          @@ -85,12 +85,10 @@
+                   assert grad_output.ndim >= 2
+                   other_shape = grad_output.shape[1:]
+                   assert grad_residual.shape[1:] == other_shape
+          -        grad_input = grad_residual
+          -        # grad_input[indices] += grad_output
+                   indices = indices.reshape(indices.shape[0], *((1,) * (grad_output.ndim - 1)))
+                   indices = indices.expand_as(grad_output)
+          -        grad_input.scatter_add_(0, indices, grad_output)
+          -        return grad_input.reshape(ctx.first_axis_dim, *other_shape), None
+          +        # The residual gradient can be an expanded view or shared with another branch.
+          +        return grad_residual.scatter_add(0, indices, grad_output), None
+ 
+ 
+           index_first_axis_residual = IndexFirstAxisResidual.apply
+          PATCH
+          git diff --check
+          python -m pytest -q block_sparse_tests/test_bert_padding.py
+          python - <<'PY'
+          from runpy import run_path
+          import torch
+          f = run_path("block_sparse_attn/bert_padding.py")["index_first_axis_residual"]
+          for shape in [(3, 2), (3, 2, 4), (3, 2, 4, 2)]:
+              for rows in [[], [2], [1, 1, 2], [2, 0, 1]]:
+                  idx = torch.tensor(rows, dtype=torch.long)
+                  x = torch.randn(*shape, requires_grad=True)
+                  y, r = f(x, idx)
+                  dy, dr = torch.randn_like(y), torch.randn_like(r)
+                  expected = torch.autograd.grad((x[idx], x), x, (dy, dr))[0]
+                  actual = torch.autograd.grad((y, r), x, (dy, dr))[0]
+                  torch.testing.assert_close(actual, expected)
+          print("12 comparisons with native indexing passed")
+          PY
