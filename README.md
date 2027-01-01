@@ -8,10 +8,10 @@ A test that passes on both sides of a patch can hide a bug. Run the same command
 
 ## Try it
 
-The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.5.0) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
+The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.6.0) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
 
 ```sh
-python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.5.0/regression_runs-0.5.0-py3-none-any.whl
+python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.6.0/regression_runs-0.6.0-py3-none-any.whl
 ```
 
 Try the following in an empty directory.
@@ -39,6 +39,8 @@ regression-runs --expect 'assert 9 == 10' --expect-exit 1 \
 Each checkout must start without `result.xml`. The runner leaves both reports in place for inspection. Move them before repeating the command or choose another relative filename in both flags.
 
 The original report must contain exactly one matching test with a `failure` element. The patched report must contain that same case once, with no `failure`, `error` or `skipped` element. Parameter IDs are part of the name. Missing, ambiguous and unreadable reports fail the check. The text condition still applies to the whole command output.
+
+If two tests fail, the expected message can come from the wrong one. Add `--junit-failure 'assert 9 == 10'` alongside `--junit-case` in the example above to require the literal text in that case’s baseline failure message or body. Output from a different test or a separate `system-out` element cannot satisfy this condition.
 
 ## Distinguish similar failures
 
@@ -100,6 +102,7 @@ The links pair each proposed change with a pinned test run. The [combined workfl
 
 | Project | What to look for | Evidence |
 | --- | --- | --- |
+| [Kimera-VIO #262](https://github.com/MIT-SPARK/Kimera-VIO/pull/262) | Pass display flags and an output path containing a space after `--`. Compare the exact arguments received by a stand-in executable. | [Launcher test and pinned hook](https://github.com/SufianTA/regression-runs/actions/runs/53133371515) |
 | [How2AI #3](https://github.com/MIT-MI/how2ai-course/pull/3) | Open the schedule and projects in each semester. Follow the header links and compare their destinations with that semester’s homepage. | [Jekyll build and navigation checks](https://github.com/SufianTA/regression-runs/actions/runs/53127402083) |
 | [ReXrank #27](https://github.com/rajpurkarlab/ReXrank/pull/27) | Interrupt a checkpoint write, then verify that the previous batch is still readable. The tests use synthetic inputs and stubbed inference. | [Four checkpoint tests](https://github.com/SufianTA/regression-runs/actions/runs/53127158944) |
 | [Chronos #18](https://github.com/mitdbg/chronos/pull/18) | Two invalid byte sequences resolved to the same SQLite file. A third case checks the explicitly encoded replacement character. | [Workspace CLI tests](https://github.com/SufianTA/regression-runs/actions/runs/53120819836) |

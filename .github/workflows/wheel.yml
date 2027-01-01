@@ -58,7 +58,7 @@ jobs:
           cd "$RUNNER_TEMP"
           echo 'def test_bus_count(): assert 9 == 10' > before/test_grid.py
           echo 'def test_bus_count(): assert 10 == 10' > after/test_grid.py
-          regression-runs --expect 'assert 9 == 10' --expect-exit 1 --junit-case result.xml test_grid test_bus_count before after -- python -m pytest -q test_grid.py --junitxml=result.xml
+          regression-runs --expect 'assert 9 == 10' --expect-exit 1 --junit-case result.xml test_grid test_bus_count --junit-failure 'assert 9 == 10' before after -- python -m pytest -q test_grid.py --junitxml=result.xml
           echo 'def test_bus_count(): import pytest; pytest.skip("no fixture")' > after/test_grid.py
           rc=0
           regression-runs --expect 'assert 9 == 10' --expect-exit 1 --junit-case skip.xml test_grid test_bus_count before after -- python -m pytest -q test_grid.py --junitxml=skip.xml 2>reason || rc=$?
@@ -86,7 +86,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test -f dist/regression_runs-0.5.0-py3-none-any.whl
-          gh release create v0.5.0 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Regression runs 0.5.0" \
-            --notes "Use --junit-case FILE CLASS NAME to verify that the same test fails and then passes. A missing, duplicated or skipped case cannot satisfy the check. Tested with Python 3.10 and 3.14."
+          test -f dist/regression_runs-0.6.0-py3-none-any.whl
+          gh release create v0.6.0 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Regression runs 0.6.0" \
+            --notes "Use --junit-failure TEXT with --junit-case to require a diagnostic from the selected test. A second failing test can no longer supply the evidence when this check is enabled. Tested with Python 3.10 and 3.14."

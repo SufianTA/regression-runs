@@ -176,7 +176,7 @@ class JUnitTest(unittest.TestCase):
     failure = '<testcase classname="Grid" name="loss"><failure/></testcase>'
     passed = '<testcase classname="Grid" name="loss"/>'
 
-    def run_reports(self, before, after, *, stale=False, filename="out.xml"):
+    def run_reports(self, before, after, *, stale=False, filename="out.xml", diagnostic=None):
         with TemporaryDirectory() as tmp:
             dirs = [Path(tmp) / side for side in ("old", "new")]
             for directory, report in zip(dirs, (before, after)):
@@ -190,7 +190,8 @@ class JUnitTest(unittest.TestCase):
             if stale:
                 (dirs[1] / "out.xml").write_text(self.passed)
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                result = main(["--expect", "wrong value", "--junit-case", filename, "Grid", "loss",
+                options = [] if diagnostic is None else ["--junit-failure", diagnostic]
+                result = main([*options, "--expect", "wrong value", "--junit-case", filename, "Grid", "loss",
                                *map(str, dirs), "--", sys.executable, "check.py"])
             return result, (dirs[1] / "ran").exists()
 
@@ -211,6 +212,34 @@ class JUnitTest(unittest.TestCase):
                       self.passed.replace("/>", ' status="notrun"/>')):
             with self.subTest(cases=cases):
                 self.assertEqual(self.run_reports(self.failure, f"<testsuite>{cases}</testsuite>"), (1, True))
+
+    def test_other_failure_cannot_supply_the_diagnostic(self):
+        baseline = ('<testsuite><testcase classname="Grid" name="setup">'
+                    '<failure>wrong value</failure></testcase>'
+                    '<testcase classname="Grid" name="loss">'
+                    '<failure message="unrelated fault"/></testcase></testsuite>')
+        self.assertEqual(self.run_reports(baseline, self.passed, diagnostic="wrong value"), (1, False))
+
+    def test_accept_diagnostic_from_message_or_traceback(self):
+        for detail in ['<failure message="wrong value: 8"/>',
+                       '<failure>AssertionError: wrong value</failure>',
+                       '<failure><trace>wrong value</trace></failure>']:
+            with self.subTest(detail=detail):
+                baseline = self.failure.replace("<failure/>", detail)
+                self.assertEqual(self.run_reports(baseline, self.passed, diagnostic="wrong value"),
+                                 (0, True))
+
+    def test_case_stdout_cannot_supply_the_failure(self):
+        baseline = self.failure.replace("<failure/>", "<failure/><system-out>wrong value</system-out>")
+        self.assertEqual(self.run_reports(baseline, self.passed, diagnostic="wrong value"), (1, False))
+
+    def test_invalid_failure_requirement(self):
+        with self.assertRaises(SystemExit) as err:
+            self.run_reports(self.failure, self.passed, diagnostic="  ")
+        self.assertEqual(err.exception.code, 2)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as err:
+            main(["--expect", "error", "--junit-failure", "error", ".", "..", "--", "never"])
+        self.assertEqual(err.exception.code, 2)
 
     def test_report_must_be_present_and_parseable(self):
         for report in ("", "<testsuite>"):

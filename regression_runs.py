@@ -32,7 +32,7 @@ def matches_lines(output, lines, side, rejected=()):
     return True
 
 
-def check_case(directory, case, side):
+def check_case(directory, case, side, diagnostic=None):
     filename, classname, name = case
     try:
         report = ElementTree.parse(directory / filename)
@@ -58,6 +58,12 @@ def check_case(directory, case, side):
         status = ", ".join(sorted(outcomes)) or "pass"
         print(f"Unexpected {side} result for {classname}::{name}: {status}", file=sys.stderr)
         return False
+    if diagnostic is not None:
+        failures = (node for node in matches[0] if node.tag.rsplit("}", 1)[-1] == "failure")
+        if not any(diagnostic in node.get("message", "") or diagnostic in "".join(node.itertext())
+                   for node in failures):
+            print(f"Missing failure text for {classname}::{name}: {diagnostic!r}", file=sys.stderr)
+            return False
     return True
 
 
@@ -86,6 +92,8 @@ def main(argv=None):
         "--junit-case", nargs=3, metavar=("FILE", "CLASS", "NAME"),
         help="require a fresh JUnit report where one named case fails and then passes",
     )
+    parser.add_argument("--junit-failure", metavar="TEXT",
+                        help="require this text in the selected baseline case's failure message or body")
     parser.add_argument("--timeout", default=120, type=int, help="seconds per run")
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
@@ -108,6 +116,9 @@ def main(argv=None):
         parser.error("both working directories must exist")
     if args.before.samefile(args.after):
         parser.error("use two distinct directories")
+    if args.junit_failure is not None:
+        if not args.junit_case or not args.junit_failure.strip():
+            parser.error("--junit-failure requires --junit-case and nonblank failure text")
     if args.junit_case:
         filename, classname, name = args.junit_case
         report = Path(filename)
@@ -140,7 +151,7 @@ def main(argv=None):
     if not matches_lines(before.stdout, args.expect_line, "baseline", args.reject_before_line):
         return 1
     if args.junit_case:
-        if not check_case(args.before, args.junit_case, "baseline"):
+        if not check_case(args.before, args.junit_case, "baseline", args.junit_failure):
             return 1
         target = args.after / args.junit_case[0]
         if target.exists() or target.is_symlink():
