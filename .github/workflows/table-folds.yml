@@ -1,0 +1,218 @@
+name: Verify table splits across pandas versions
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/table-folds.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tables:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: mims-harvard/TxGNN
+          ref: 0e0203c3939f7d12da27aaf10e55daaff5424023
+          persist-credentials: false
+      - name: Check the parent and patch on pandas 1.5 and 2.2
+        run: |
+          set -euo pipefail
+          python3.11 -m venv "$RUNNER_TEMP/venv"
+          source "$RUNNER_TEMP/venv/bin/activate"
+          pip install --quiet --upgrade pip
+          pip install --quiet --index-url https://download.pytorch.org/whl/cpu 'torch==2.6.0+cpu'
+          pip install --quiet 'dgl==1.1.3' 'scikit-learn==1.5.2' 'numpy==1.26.4' 'scipy==1.13.1' 'goatools==1.4.12' matplotlib requests tqdm 'pandas==1.5.3'
+          pip check
+          mkdir -p tests
+          cat > tests/test_folds.py <<'END'
+          import unittest
+
+          import pandas as pd
+
+          from txgnn.utils import (
+              complex_disease_fold,
+              create_fold_cv,
+              few_edeges_to_indications_fold,
+              few_edeges_to_kg_fold,
+              random_fold,
+          )
+
+
+          class FoldTest(unittest.TestCase):
+              def test_relation_order_and_seed(self):
+                  df = pd.DataFrame({"relation": ["b"] * 10 + ["a"] * 10, "row": range(20)})
+                  df.index += 100
+                  result = random_fold(df, 7, [0.6, 0.2, 0.2])
+                  expected = {"train": [0, 1, 3, 4, 6, 7], "valid": [9, 2], "test": [8, 5]}
+                  for key, rows in expected.items():
+                      indices = rows + [i + 10 for i in rows]
+                      pd.testing.assert_frame_equal(result[key], df.iloc[indices].reset_index(drop=True))
+
+              def test_mixed_relations(self):
+                  df = pd.DataFrame({
+                      "row": range(40),
+                      "relation": ["other"] * 20 + ["indication"] * 20,
+                      "x_type": "source", "y_type": "disease",
+                      "x_id": range(40), "y_id": list(range(20)) * 2,
+                      "x_idx": range(40), "y_idx": list(range(20)) * 2,
+                  })
+                  for fold in (complex_disease_fold, few_edeges_to_indications_fold,
+                               few_edeges_to_kg_fold, create_fold_cv):
+                      with self.subTest(fold=fold.__name__):
+                          if fold is create_fold_cv:
+                              parts = fold(df, 1, 5)
+                          else:
+                              parts = fold(df, 7, [0.6, 0.2, 0.2]).values()
+                          self.assertEqual(sorted(pd.concat(parts).row), list(range(40)))
+
+              def test_no_other_relations(self):
+                  df = pd.DataFrame({"relation": ["indication"] * 10, "y_idx": range(10)})
+                  parts = complex_disease_fold(df, 7, [0.6, 0.2, 0.2])
+                  self.assertEqual([len(part) for part in parts.values()], [6, 2, 2])
+          END
+          export DGLBACKEND=pytorch
+          python -m unittest discover -s tests -v
+          pip install --quiet 'pandas==2.2.3'
+          pip check
+          if python -m unittest discover -s tests -v > /tmp/before 2>&1; then exit 1; fi
+          cat /tmp/before
+          grep -F "AttributeError: 'DataFrame' object has no attribute 'append'" /tmp/before
+          git apply --unidiff-zero --whitespace=error - <<'END'
+          --- a/txgnn/utils.py
+          +++ b/txgnn/utils.py
+          @@ -144,3 +144,3 @@
+          -    df_train = pd.DataFrame()
+          -    df_valid = pd.DataFrame()
+          -    df_test = pd.DataFrame()
+          +    train_parts = []
+          +    valid_parts = []
+          +    test_parts = []
+          @@ -154,7 +154,10 @@
+          -        df_train = df_train.append(train)
+          -        df_valid = df_valid.append(val)
+          -        df_test = df_test.append(test)        
+          -        
+          -    return {'train': df_train.reset_index(drop = True), 
+          -            'valid': df_valid.reset_index(drop = True), 
+          -            'test': df_test.reset_index(drop = True)}
+          +        train_parts.append(train)
+          +        valid_parts.append(val)
+          +        test_parts.append(test)
+          +
+          +    def combine(parts):
+          +        return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
+          +
+          +    return {'train': combine(train_parts),
+          +            'valid': combine(valid_parts),
+          +            'test': combine(test_parts)}
+          @@ -208,20 +211,5 @@
+          -    df = df_not_dd
+          -    train_frac, val_frac, test_frac = frac
+          -    df_train = pd.DataFrame()
+          -    df_valid = pd.DataFrame()
+          -    df_test = pd.DataFrame()
+          -
+          -    for i in df.relation.unique():
+          -        df_temp = df[df.relation == i]
+          -        test = df_temp.sample(frac = test_frac, replace = False, random_state = fold_seed)
+          -        train_val = df_temp[~df_temp.index.isin(test.index)]
+          -        val = train_val.sample(frac = val_frac/(1-test_frac), replace = False, random_state = 1)
+          -        train = train_val[~train_val.index.isin(val.index)]
+          -        df_train = df_train.append(train)
+          -        df_valid = df_valid.append(val)
+          -        df_test = df_test.append(test) 
+          -    
+          -    df_train = pd.concat([df_train, df_dd_train])
+          -    df_valid = pd.concat([df_valid, df_dd_valid])
+          -    df_test = pd.concat([df_test, df_dd_test])
+          -    
+          +    other = random_fold(df_not_dd, fold_seed, frac)
+          +    df_train = pd.concat([other['train'], df_dd_train])
+          +    df_valid = pd.concat([other['valid'], df_dd_valid])
+          +    df_test = pd.concat([other['test'], df_dd_test])
+          +
+          @@ -262,20 +250,5 @@
+          -    df = df_not_dd
+          -    train_frac, val_frac, test_frac = frac
+          -    df_train = pd.DataFrame()
+          -    df_valid = pd.DataFrame()
+          -    df_test = pd.DataFrame()
+          -
+          -    for i in df.relation.unique():
+          -        df_temp = df[df.relation == i]
+          -        test = df_temp.sample(frac = test_frac, replace = False, random_state = fold_seed)
+          -        train_val = df_temp[~df_temp.index.isin(test.index)]
+          -        val = train_val.sample(frac = val_frac/(1-test_frac), replace = False, random_state = 1)
+          -        train = train_val[~train_val.index.isin(val.index)]
+          -        df_train = df_train.append(train)
+          -        df_valid = df_valid.append(val)
+          -        df_test = df_test.append(test) 
+          -    
+          -    df_train = pd.concat([df_train, df_dd_train])
+          -    df_valid = pd.concat([df_valid, df_dd_valid])
+          -    df_test = pd.concat([df_test, df_dd_test])
+          -    
+          +    other = random_fold(df_not_dd, fold_seed, frac)
+          +    df_train = pd.concat([other['train'], df_dd_train])
+          +    df_valid = pd.concat([other['valid'], df_dd_valid])
+          +    df_test = pd.concat([other['test'], df_dd_test])
+          +
+          @@ -310,20 +283,5 @@
+          -    df = df_not_dd
+          -    train_frac, val_frac, test_frac = frac
+          -    df_train = pd.DataFrame()
+          -    df_valid = pd.DataFrame()
+          -    df_test = pd.DataFrame()
+          -
+          -    for i in df.relation.unique():
+          -        df_temp = df[df.relation == i]
+          -        test = df_temp.sample(frac = test_frac, replace = False, random_state = fold_seed)
+          -        train_val = df_temp[~df_temp.index.isin(test.index)]
+          -        val = train_val.sample(frac = val_frac/(1-test_frac), replace = False, random_state = 1)
+          -        train = train_val[~train_val.index.isin(val.index)]
+          -        df_train = df_train.append(train)
+          -        df_valid = df_valid.append(val)
+          -        df_test = df_test.append(test) 
+          -    
+          -    df_train = pd.concat([df_train, df_dd_train])
+          -    df_valid = pd.concat([df_valid, df_dd_valid])
+          -    df_test = pd.concat([df_test, df_dd_test])
+          -    
+          +    other = random_fold(df_not_dd, fold_seed, frac)
+          +    df_train = pd.concat([other['train'], df_dd_train])
+          +    df_valid = pd.concat([other['valid'], df_dd_valid])
+          +    df_test = pd.concat([other['test'], df_dd_test])
+          +
+          @@ -360,20 +318,5 @@
+          -    df = df_not_dd
+          -    train_frac, val_frac, test_frac = [0.83125, 0.11875, 0.05]
+          -    df_train = pd.DataFrame()
+          -    df_valid = pd.DataFrame()
+          -    df_test = pd.DataFrame()
+          -
+          -    for i in df.relation.unique():
+          -        df_temp = df[df.relation == i]
+          -        test = df_temp.sample(frac = test_frac, replace = False, random_state = split_num)
+          -        train_val = df_temp[~df_temp.index.isin(test.index)]
+          -        val = train_val.sample(frac = val_frac/(1-test_frac), replace = False, random_state = 1)
+          -        train = train_val[~train_val.index.isin(val.index)]
+          -        df_train = df_train.append(train)
+          -        df_valid = df_valid.append(val)
+          -        df_test = df_test.append(test) 
+          -    
+          -    df_train = pd.concat([df_train, df_dd_train])
+          -    df_valid = pd.concat([df_valid, df_dd_valid])
+          -    df_test = pd.concat([df_test, df_dd_test])
+          -    
+          +    other = random_fold(df_not_dd, split_num, [0.83125, 0.11875, 0.05])
+          +    df_train = pd.concat([other['train'], df_dd_train])
+          +    df_valid = pd.concat([other['valid'], df_dd_valid])
+          +    df_test = pd.concat([other['test'], df_dd_test])
+          +
+          END
+          git diff --check
+          python -m unittest discover -s tests -v
+          pip install --quiet 'pandas==1.5.3'
+          python -m unittest discover -s tests -v
