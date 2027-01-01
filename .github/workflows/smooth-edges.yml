@@ -1,0 +1,41 @@
+name: Check centered smoothing at both ends of the signal
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/smooth-edges.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/disruption-py
+          ref: 5282a0354c3270aafe7c8b6509d423bd479738ec
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Check patch and install dependencies
+        run: |
+          test "$(git rev-parse HEAD^)" = 5b35e86a24c0c9774aaa4e564efaad26d1b7444a
+          git diff --check HEAD^ HEAD
+          python -m pip install 'numpy>=1.26' 'scipy>=1.15,<1.18' 'pandas>=2.2' loguru pytest black ruff
+      - name: Run the new test against the original code
+        run: |
+          git restore --source=HEAD^ -- disruption_py/core/utils/math.py
+          status=0
+          python -m pytest -q --noconftest tests/test_matlab_smooth.py > "$RUNNER_TEMP/before" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/before"
+          test "$status" = 1
+          grep -F "Mismatched elements" "$RUNNER_TEMP/before"
+          git restore -- disruption_py/core/utils/math.py
+      - name: Verify the fix
+        run: |
+          python -m pytest -q --noconftest tests/test_matlab_smooth.py
+          python -m black --check tests/test_matlab_smooth.py
+          python -m ruff check tests/test_matlab_smooth.py
