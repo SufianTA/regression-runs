@@ -1,0 +1,36 @@
+name: Dataverse metadata baseline
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/dataverse-baseline.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HUSKY: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: IQSS/dataverse-client-javascript
+          ref: 05519a06c05c8daebfd6effd11810a655804736b
+          fetch-depth: 12
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Check metadata fixture on unchanged develop
+        run: |
+          rc=0
+          npm run test:integration -- --runInBand test/integration/metadataBlocks/MetadataBlocksRepository.test.ts > "$RUNNER_TEMP/metadata.log" 2>&1 || rc=$?
+          echo "Unmodified suite exit status $rc"
+          grep -E '^(PASS |FAIL |Test Suites:|Tests:|Time:|  ● | *Expected:| *Received:|Error:)' "$RUNNER_TEMP/metadata.log" | cut -c1-155
+          test "$rc" = 1
+          grep -F 'MetadataBlocksRepository › getAllMetadataBlocks › should return all metadata blocks' "$RUNNER_TEMP/metadata.log"
+          grep -F 'Expected: 7' "$RUNNER_TEMP/metadata.log"
+          grep -F 'Received: 9' "$RUNNER_TEMP/metadata.log"
+          grep -E '^Tests: +1 failed,' "$RUNNER_TEMP/metadata.log"
