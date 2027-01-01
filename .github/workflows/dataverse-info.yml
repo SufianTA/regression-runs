@@ -1,0 +1,31 @@
+name: Dataverse metrics integration
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/dataverse-info.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HUSKY: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/dataverse-client-javascript
+          ref: 08bf57c9ea52916cfaf14bb98044591a5c473ae3
+          fetch-depth: 12
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Run the info repository integration tests with a disposable installation
+        run: |
+          rc=0
+          npm run test:integration -- --runInBand --verbose test/integration/info/DataverseInfoRepository.test.ts > "$RUNNER_TEMP/info.log" 2>&1 || rc=$?
+          grep -E '^(PASS |FAIL |Test Suites:|Tests:|Time:|  ● | *Expected| *Received|Error:| *getTotalDownloadCount| +[✓✕]| *at .*DataverseInfoRepository)' "$RUNNER_TEMP/info.log" | cut -c1-155 || true
+          exit "$rc"
