@@ -1,0 +1,58 @@
+name: smartnoise-sdk regression
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/mwem.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/smartnoise-sdk
+          ref: 2c2027dd122bea85c7f9e70c9f44ed18cf6bbdc9
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Check base
+        run: |
+          git merge-base --is-ancestor 8ab6d139453a6b38fa444e5ca69ecb798f2ca244 HEAD
+          git diff --check 8ab6d139453a6b38fa444e5ca69ecb798f2ca244
+      - name: Install the SQL and synth projects with the upstream bootstrap
+        uses: ./.github/actions/setup-python-uv
+        with:
+          python-version: "3.12"
+          editable-projects: |
+            sql
+            synth
+          requirements-files: |
+            synth/tests/requirements.txt
+          package-specs: |
+            flake8
+      - name: Reproduce the missing categories
+        working-directory: synth
+        run: |
+          git restore --source=8ab6d139453a6b38fa444e5ca69ecb798f2ca244 snsynth/mwem.py
+          rc=0
+          python -m pytest -q tests/test_mwem.py -k 'declared_bins or passthrough' > "$RUNNER_TEMP/before" 2>&1 || rc=$?
+          tail -45 "$RUNNER_TEMP/before"
+          test "$rc" = 1
+          grep -F '[1, 7]' "$RUNNER_TEMP/before"
+          grep -F '[2, 10]' "$RUNNER_TEMP/before"
+      - name: Verify histogram shape, bin counts, sampling and raw inputs
+        working-directory: synth
+        if: "!cancelled()"
+        run: |
+          git restore snsynth/mwem.py
+          python -m pytest -q tests/test_mwem.py
+      - name: Lint the changed implementation
+        if: "!cancelled()"
+        run: flake8 synth/snsynth/mwem.py
+      - name: Run the full synthesizer suite
+        if: "!cancelled()"
+        working-directory: synth
+        run: |
+          python -m pytest -q tests > "$RUNNER_TEMP/tests" 2>&1 && tail -12 "$RUNNER_TEMP/tests" || { tail -55 "$RUNNER_TEMP/tests"; exit 1; }
