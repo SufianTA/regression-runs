@@ -1,0 +1,84 @@
+name: Check whole-answer matching in MITx StringGrader
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/string-alternatives.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: mitodl/mitx-grading-library
+          ref: 7c3eed07c578b90eb890d2a84e626327978420e3
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Compare both validation paths and run the full Python suite
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements-master.txt
+          cat > "$RUNNER_TEMP/check.patch" <<'PATCH'
+          --- a/mitxgraders/stringgrader.py
+          +++ b/mitxgraders/stringgrader.py
+          @@ -156,20 +156,15 @@
+                   # Apply the validation pattern
+                   pattern = self.config['validation_pattern']
+                   if pattern is not None:
+          -            # Make sure that the pattern matches the entire input
+          -            testpattern = pattern
+          -            if not pattern.endswith("^"):
+          -                testpattern += "$"
+          -
+                       if not accept_any:
+                           # Make sure that expect matches the pattern
+                           # If it doesn't, a student can never get this right
+          -                if re.match(testpattern, expect) is None:
+          +                if re.fullmatch(pattern, expect) is None:
+                               msg = "The provided answer '{}' does not match the validation pattern '{}'"
+                               raise ConfigError(msg.format(answer['expect'], pattern))
+           
+                       # Check to see if the student input matches the validation pattern
+          -            if re.match(testpattern, student) is None:
+          +            if re.fullmatch(pattern, student) is None:
+                           return self.construct_message(self.config['invalid_msg'],
+                                                         self.config['explain_validation'])
+           
+          --- a/tests/test_stringgrader.py
+          +++ b/tests/test_stringgrader.py
+          @@ -230,3 +230,18 @@
+               expect = r"The provided answer '10\)' does not match the validation pattern '\\\(\[0-9\]\+\\\)'"
+               with raises(ConfigError, match=expect):
+                   grader(None, '1')
+          +
+          +def test_validation_matches_entire_alternative():
+          +    """A trailing anchor on the last option would also accept 'yesterday'."""
+          +    grader = StringGrader(accept_any=True, validation_pattern='yes|no',
+          +                          explain_validation=None)
+          +    assert grader(None, 'yes')['ok']
+          +    assert grader(None, 'no')['ok']
+          +    assert not grader(None, 'yesterday')['ok']
+          +    assert not grader(None, 'nope')['ok']
+          +
+          +def test_validation_rejects_partial_answer_key():
+          +    """Expected answers must satisfy the same whole-string check."""
+          +    grader = StringGrader(answers='yesterday', validation_pattern='yes|no')
+          +    with raises(ConfigError, match='does not match the validation pattern'):
+          +        grader(None, 'yes')
+          PATCH
+          git apply --include='tests/*' "$RUNNER_TEMP/check.patch"
+          status=0
+          python -m pytest -o addopts='' tests/test_stringgrader.py -q > "$RUNNER_TEMP/before" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/before"
+          test "$status" -eq 1
+          grep -F 'FAILED tests/test_stringgrader.py::test_validation_matches_entire_alternative' "$RUNNER_TEMP/before"
+          grep -F 'FAILED tests/test_stringgrader.py::test_validation_rejects_partial_answer_key' "$RUNNER_TEMP/before"
+          git apply --include='mitxgraders/*' "$RUNNER_TEMP/check.patch"
+          git diff --check
+          python -m pytest -o addopts='' tests/test_stringgrader.py -q
+          python -m pytest --cov=mitxgraders --cov-report=term-missing
