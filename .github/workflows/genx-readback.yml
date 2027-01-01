@@ -1,0 +1,57 @@
+name: Read back GenX time series after changing output format
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/genx-readback.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  roundtrip:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: GenXProject/GenX.jl
+          ref: 077bc5ca8325d9df825b11e7fa9bdfa58e2cb15e
+          persist-credentials: false
+      - name: Write and read annual sums in the same directory
+        run: |
+          docker run --rm -i -v "$PWD/src/write_outputs:/writers:ro" -e JULIA_PKG_PRECOMPILE_AUTO=0 julia:1.11-bookworm julia --startup-file=no --compiled-modules=no - <<'JULIA'
+          using Pkg, Test
+          @show VERSION
+          Pkg.activate(; temp=true)
+          Pkg.add([PackageSpec(name="CSV", version="0.10"), PackageSpec(name="DataFrames", version="1"), PackageSpec(name="DuckDB", version="1")])
+          using DataFrames
+          import CSV, DuckDB
+          include("/writers/output_sinks.jl")
+          include("/writers/timeseries_output.jl")
+          function record(value)
+              TimeSeriesOutput("power", DataFrame(Resource=["A"]), fill(value, 1, 1); annual=[value])
+          end
+          function trial(first_format, next_format)
+              mktempdir() do dir
+                  setup = Dict("WriteOutputs" => "annual")
+                  with_output_sink(FileSink(first_format)) do
+                      write_timeseries(dir, setup, record(10.0))
+                      @test only(read_table(dir, "power").AnnualSum) == 10.0
+                  end
+                  with_output_sink(FileSink(next_format)) do
+                      write_timeseries(dir, setup, record(20.0))
+                      write_table(dir, "capacity", DataFrame(EndCap=[7.0]))
+                      @test only(read_table(dir, "capacity").EndCap) == 7.0
+                      @test only(read_table_file(joinpath(dir, "power." * next_format)).AnnualSum) == 20.0
+                      selected = basename(table_file(current_output_sink(), dir, "power"))
+                      actual = only(read_table(dir, "power").AnnualSum)
+                      @show first_format next_format selected actual
+                      return actual
+                  end
+              end
+          end
+          @testset "GenX active file format at 077bc5ca" begin
+              @test trial("csv", "csv.gz") == 10.0 # stale
+              @test trial("csv.gz", "csv") == 20.0
+              @test trial("csv.gz", "csv.gz") == 20.0
+          end
+          JULIA
