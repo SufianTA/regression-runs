@@ -1,4 +1,4 @@
-name: Compare quoted templates and bound values on PostgreSQL 16
+name: Compare the native literal with the named parameter path
 on:
   push:
     branches: [main]
@@ -39,7 +39,7 @@ jobs:
               assert db.execute("SELECT :a AS a WHERE 'status' LIKE '%status%'", {"a": 1}).fetchone() == {"a": 1}
               query = "SELECT :a AS a, '%(name)s' AS template"
               expected = {"a": 1, "template": "%(name)s"}
-              assert db.execute("SELECT 1 AS a, '%(name)s' AS template").fetchone() == expected
+              assert conn.execute("SELECT 1, '%(name)s'").fetchone() == (1, "%(name)s")
               try:
                   actual = db.execute(query, {"a": 1}).fetchone()
               except psycopg.ProgrammingError as exc:
