@@ -43,9 +43,26 @@ jobs:
           test "$rc" = 1
           grep -F 'assert [] == [2, 3, 4]' "$RUNNER_TEMP/before"
           cp python/spark_dsg/io.py "$pkg/io.py"
-      - name: Check traversal and run the Python suite
+      - name: Check traversal and compare PyG on both readers
         run: |
           python -m pytest -q python/tests/test_io.py
-          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install torch_geometric
+          python -m pip install torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install torch_geometric==2.8.1
+          pkg=$(python -c 'import spark_dsg, pathlib;print(pathlib.Path(spark_dsg.__file__).resolve().parent)')
+          for ref in 3c40997e4ae739c56ed3cdd6ef5e882d403d8b64 HEAD; do
+            git show "$ref":python/spark_dsg/io.py > "$pkg/io.py"
+            result="$RUNNER_TEMP/pyg-$ref"
+            rc=0
+            python -m pytest -q python/tests/test_torch.py --tb=short > "$result" 2>&1 || rc=$?
+            tail -10 "$result"
+            test "$rc" = 1
+            grep -Fq "module 'torch.jit' has no attribute 'script'" "$result"
+            grep -F 'ERROR python/tests/test_torch.py' "$result" > "$result.errors"
+            test "$(wc -l < "$result.errors")" = 6
+          done
+          diff -u "$RUNNER_TEMP/pyg-3c40997e4ae739c56ed3cdd6ef5e882d403d8b64.errors" "$RUNNER_TEMP/pyg-HEAD.errors"
+      - name: Run all Python tests with a TorchScript-compatible pair
+        run: |
+          python -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install torch_geometric==2.6.1
           python -m pytest -q python/tests
