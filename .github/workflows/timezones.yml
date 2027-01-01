@@ -1,0 +1,42 @@
+name: HEMCO local time
+on:
+  push:
+    paths: [check_timezones.F90, timezones.patch, .github/workflows/timezones.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  clock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: geoschem/HEMCO
+          ref: fe0dbe94d1c8201273b3ad9a01c87ab000a6e978
+          path: after
+          persist-credentials: false
+      - name: Check patch against dev/3.14.0
+        run: |
+          git -C after apply --check ../timezones.patch
+          cp -a after before
+          git -C after apply ../timezones.patch
+          git -C after diff --check
+      - name: Install NetCDF on the disposable runner
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y libnetcdf-dev libnetcdff-dev netcdf-bin
+      - name: Link the same one-cell clock test against both builds
+        run: |
+          for tree in before after; do
+            printf '\nadd_executable(clock_test ../check_timezones.F90)\ntarget_link_libraries(clock_test PRIVATE HCO)\n' >> "$tree/CMakeLists.txt"
+            cmake -S "$tree" -B "$tree/build" -DCMAKE_BUILD_TYPE=Debug
+            cmake --build "$tree/build" --parallel 3 --target clock_test
+          done
+      - name: Compare the selected time zones and check the input arrays
+        run: python3 verify.py --expect 'local clock mismatch' before after -- ./build/clock_test
+      - name: Compile the full standalone model
+        run: cmake --build after/build --parallel 3
