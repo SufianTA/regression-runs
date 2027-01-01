@@ -100,6 +100,8 @@ The links pair each proposed change with a pinned test run. The [combined workfl
 
 | Project | What to look for | Evidence |
 | --- | --- | --- |
+| [How2AI #3](https://github.com/MIT-MI/how2ai-course/pull/3) | Open the schedule and projects in each semester. Follow the header links and compare their destinations with that semester’s homepage. | [Jekyll build and navigation checks](https://github.com/SufianTA/regression-runs/actions/runs/53127402083) |
+| [ReXrank #27](https://github.com/rajpurkarlab/ReXrank/pull/27) | Interrupt a checkpoint write, then verify that the previous batch is still readable. The tests use synthetic inputs and stubbed inference. | [Four checkpoint tests](https://github.com/SufianTA/regression-runs/actions/runs/53127158944) |
 | [Chronos #18](https://github.com/mitdbg/chronos/pull/18) | Two invalid byte sequences resolved to the same SQLite file. A third case checks the explicitly encoded replacement character. | [Workspace CLI tests](https://github.com/SufianTA/regression-runs/actions/runs/53120819836) |
 | [LawSkills #24](https://github.com/harvard-lil/lawskills-hub/pull/24) | Delay a trace response, select another conversation, then release the old success or error. | [Two Chromium tests](https://github.com/SufianTA/regression-runs/actions/runs/53120795574) |
 | [llm-awq #360](https://github.com/mit-han-lab/llm-awq/pull/360) | Replace a child called 1 in a sequence registered in the order 1, 0. Check the intended layer and its untouched sibling. | [CPU test on PyTorch 2.3.0](https://github.com/SufianTA/regression-runs/actions/runs/53114639866) |
