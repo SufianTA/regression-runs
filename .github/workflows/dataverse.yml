@@ -1,0 +1,68 @@
+name: Dataverse download metrics
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/dataverse.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [unit, integration, functional]
+    name: ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      HUSKY: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/dataverse-client-javascript
+          ref: e025518c43a056ce06ff3cb29b22ff0b6bf4e3dc
+          fetch-depth: 12
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Compare the public entry point to the parent
+        if: matrix.suite == 'unit'
+        run: |
+          base=05519a06c05c8daebfd6effd11810a655804736b
+          git merge-base --is-ancestor "$base" HEAD
+          git diff --check "$base"
+          git worktree add --detach ../baseline "$base"
+          ln -s "$PWD/node_modules" ../baseline/node_modules
+          (cd ../baseline && npm run build)
+          npm run build
+          node <<'JS'
+          const old = require('../baseline/dist')
+          const current = require('./dist')
+          const assert = require('node:assert/strict')
+          assert.equal(old.getTotalDownloadCount, undefined)
+          assert.equal(typeof current.getTotalDownloadCount.execute, 'function')
+          console.log('getTotalDownloadCount.execute is absent on develop and callable on the patch')
+          JS
+      - name: Unit suite
+        if: matrix.suite == 'unit' && !cancelled()
+        run: npm run test:unit -- --runInBand
+      - name: Typecheck and lint
+        if: matrix.suite == 'unit' && !cancelled()
+        run: |
+          npm run typecheck
+          npm run lint
+      - name: Check formatting against the project formatter
+        if: matrix.suite == 'unit' && !cancelled()
+        run: |
+          npm run format > "$RUNNER_TEMP/format.log"
+          git diff --exit-code -- src/info test/unit/info test/integration/info test/functional/info docs/useCases.md CHANGELOG.md
+      - name: Run project suite with a disposable Dataverse installation
+        if: matrix.suite != 'unit'
+        run: |
+          rc=0
+          npm run test:${{ matrix.suite }} -- --runInBand > "$RUNNER_TEMP/stack.log" 2>&1 || rc=$?
+          grep -E '^(PASS |FAIL |Test Suites:|Tests:|Time:|  ● | *Expected:| *Received:|Error:|.*Test containers up and running)' "$RUNNER_TEMP/stack.log" | cut -c1-160 | head -180 || true
+          exit "$rc"
