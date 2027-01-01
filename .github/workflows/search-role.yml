@@ -1,0 +1,206 @@
+name: Dataverse search results in Chromium
+permissions:
+  contents: read
+'on':
+  push:
+    branches:
+    - main
+    paths:
+    - .github/workflows/search-role.yml
+  workflow_dispatch: null
+jobs:
+  search:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      LOGIN_ADAPTER: builtin
+      DV_USERNAME: dataverseAdmin
+      DV_PASSWORD: admin1
+      DV_FULL_NAME: Dataverse Admin
+      ROOT_DATAVERSE: /dataverse/root
+      LOCALLY_FAIR_ENABLED: 'false'
+      BASE_URL: http://localhost:8080
+      MAVEN_ARGS: -B -ntp
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: IQSS/dataverse
+        ref: 897aec68f684852a720cd0fe98ae8c999f3d7cb9
+        persist-credentials: false
+    - name: Pin Java and add the browser regression
+      run: |
+        echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+        echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+        git apply --whitespace=error - <<'DIFF'
+        --- a/modules/dataverse-jsf-tests/src/test/java/edu/harvard/iq/dataverse/jsf/datasets/SearchJT.java
+        +++ b/modules/dataverse-jsf-tests/src/test/java/edu/harvard/iq/dataverse/jsf/datasets/SearchJT.java
+        @@ -34,4 +34,5 @@
+                         assertThat(result).isVisible(new LocatorAssertions.IsVisibleOptions().setTimeout(5_000));
+                     }, 60_000);
+        +            assertThat(page.locator("#resultsTable")).hasRole(AriaRole.PRESENTATION);
+                 });
+
+        DIFF
+    - name: Build the Dataverse base image
+      run: |
+        mvn -Pct clean package -f modules/container-base/pom.xml
+    - name: Build the application and containers
+      run: |
+        mvn -Pct -T 1C package
+        df -h .
+    - name: Start a local Dataverse instance
+      run: |
+        mvn -Pct docker:start
+    - name: Wait for application
+      run: |
+        set -euo pipefail
+        # BASE_URL comes from the calling workflow; the default matches docker-compose-dev.yml.
+        URL="${BASE_URL:-http://localhost:8080}/api/info/version"
+        MAX_ATTEMPTS=10
+        SLEEP_TIME=15
+        echo "Waiting for Dataverse readiness..."
+        for attempt in $(seq 1 $MAX_ATTEMPTS); do
+          echo "Attempt $attempt..."
+          RESPONSE=$(curl -s --max-time 15 "$URL" || true)
+          STATUS=$(echo "$RESPONSE" | jq -r '.status' 2>/dev/null || echo "NOT_READY")
+          if [ "$STATUS" = "OK" ]; then
+            echo "Dataverse endpoint is READY."
+            echo "Waiting 30 more seconds for full readiness..."
+            sleep 30
+            echo "Response: $RESPONSE"
+            exit 0
+          fi
+          echo "Not ready. Sleeping ${SLEEP_TIME}s..."
+          sleep $SLEEP_TIME
+          if [ $SLEEP_TIME -lt 60 ]; then
+            SLEEP_TIME=$((SLEEP_TIME * 2))
+            if [ $SLEEP_TIME -gt 60 ]; then
+              SLEEP_TIME=60
+            fi
+          fi
+        done
+        echo "Dataverse failed to become ready."
+        exit 1
+    - name: Configure Dataverse API Settings
+      run: |
+        set -euo pipefail
+
+        echo "Setting API Database Settings via internal container curl..."
+
+        # We define the settings in an array
+        declare -A settings=(
+          [":BuiltinUsersKey"]="burrito"
+          [":ProvCollectionEnabled"]="true"
+          [":AllowApiTokenLookupViaApi"]="true"
+          [":AllowSignUp"]="true"
+        )
+        # We run curl INSIDE the container so the source IP is 127.0.0.1, which the admin
+        # API requires. That's why this stays localhost:8080 rather than BASE_URL.
+        for key in "${!settings[@]}"; do
+          echo "Setting $key..."
+          docker exec dev_dataverse curl --fail-with-body -sS -X PUT -d "${settings[$key]}" "http://localhost:8080/api/admin/settings/$key"
+          echo ""
+        done
+    - name: Pull Playwright image
+      run: |
+        set -euo pipefail
+        PW_VERSION=$(sed -n 's:.*<playwright.version>\(.*\)</playwright.version>.*:\1:p' modules/dataverse-jsf-tests/pom.xml)
+        if [ -z "$PW_VERSION" ]; then
+          echo "::error::Could not read playwright.version from modules/dataverse-jsf-tests/pom.xml"
+          exit 1
+        fi
+        PW_IMAGE="mcr.microsoft.com/playwright:v${PW_VERSION}-noble"
+        echo "PW_VERSION=$PW_VERSION" >> "$GITHUB_ENV"
+        echo "PW_IMAGE=$PW_IMAGE" >> "$GITHUB_ENV"
+        # Fail fast rather than eat the job's hour if the registry is slow.
+        timeout 600 docker pull -q "$PW_IMAGE"
+    - name: Start Playwright browser server
+      run: |
+        set -euo pipefail
+        docker run -d --name playwright-server --network host --ipc=host --init \
+          --user pwuser --workdir /home/pwuser \
+          "$PW_IMAGE" \
+          /bin/sh -c "npx -y playwright@${PW_VERSION} run-server --port 3000 --host 127.0.0.1"
+        # Wait until it answers (any HTTP status means it is listening), up to 5 minutes.
+        for i in $(seq 1 150); do
+          if [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/ || true)" != "000" ]; then
+            echo "Browser server is up after about $((i * 2))s"
+            echo "PLAYWRIGHT_WS_ENDPOINT=ws://127.0.0.1:3000/" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          if [ "$(docker inspect -f '{{.State.Running}}' playwright-server)" != "true" ]; then
+            echo "::error::Playwright browser server exited"
+            docker logs playwright-server
+            exit 1
+          fi
+          sleep 2
+        done
+        echo "::error::Playwright browser server did not start within 5 minutes"
+        docker logs playwright-server
+        exit 1
+    - name: Reproduce the table role with the existing title link visible
+      run: |
+        cd modules/dataverse-jsf-tests
+        rc=0
+        mvn -B -ntp verify -Ddataverse.test.jsf.browser=chromium -Dit.test=SearchJT > "$RUNNER_TEMP/red" 2>&1 || rc=$?
+        tail -55 "$RUNNER_TEMP/red"
+        test "$rc" = 1
+        grep -i presentation "$RUNNER_TEMP/red"
+        grep -i table "$RUNNER_TEMP/red" | head -c 450
+    - name: Replace only the Facelets view and clear the server cache
+      run: |
+        git apply --whitespace=error - <<'DIFF'
+        --- a/src/main/webapp/search-include-fragment.xhtml
+        +++ b/src/main/webapp/search-include-fragment.xhtml
+        @@ -7,4 +7,5 @@
+                         xmlns:o="http://omnifaces.org/ui"
+                         xmlns:of="http://omnifaces.org/functions"
+        +                xmlns:pt="http://java.sun.com/jsf/passthrough"
+                         xmlns:jsf="http://xmlns.jcp.org/jsf"
+                         xmlns:Strings="http://omnifaces.org/functions">
+        @@ -499,5 +500,6 @@
+                     <ui:param name="descriptionAbbreviationThreshold" value="350"/>
+                     <!--CARDS-->
+        -            <h:dataTable id="resultsTable" styleClass="#{SearchIncludeFragment.searchResultsCount > 0 ? '' : 'resultsNone'}" value="#{SearchIncludeFragment.searchResultsList}" var="result"
+        +            <h:dataTable id="resultsTable" pt:role="presentation"
+        +                         styleClass="#{SearchIncludeFragment.searchResultsCount > 0 ? '' : 'resultsNone'}" value="#{SearchIncludeFragment.searchResultsList}" var="result"
+                                  rendered="#{SearchIncludeFragment.searchResultsList.size() > 0}">
+                         <h:column>
+        DIFF
+        git diff --check
+        cp src/main/webapp/search-include-fragment.xhtml target/dataverse/
+        docker restart dev_dataverse
+    - name: Wait for the updated view
+      run: |
+        set -euo pipefail
+        # BASE_URL comes from the calling workflow; the default matches docker-compose-dev.yml.
+        URL="${BASE_URL:-http://localhost:8080}/api/info/version"
+        MAX_ATTEMPTS=10
+        SLEEP_TIME=15
+        echo "Waiting for Dataverse readiness..."
+        for attempt in $(seq 1 $MAX_ATTEMPTS); do
+          echo "Attempt $attempt..."
+          RESPONSE=$(curl -s --max-time 15 "$URL" || true)
+          STATUS=$(echo "$RESPONSE" | jq -r '.status' 2>/dev/null || echo "NOT_READY")
+          if [ "$STATUS" = "OK" ]; then
+            echo "Dataverse endpoint is READY."
+            echo "Waiting 30 more seconds for full readiness..."
+            sleep 30
+            echo "Response: $RESPONSE"
+            exit 0
+          fi
+          echo "Not ready. Sleeping ${SLEEP_TIME}s..."
+          sleep $SLEEP_TIME
+          if [ $SLEEP_TIME -lt 60 ]; then
+            SLEEP_TIME=$((SLEEP_TIME * 2))
+            if [ $SLEEP_TIME -gt 60 ]; then
+              SLEEP_TIME=60
+            fi
+          fi
+        done
+        echo "Dataverse failed to become ready."
+        exit 1
+    - name: Check presentation role, result link and advanced search
+      run: |
+        cd modules/dataverse-jsf-tests
+        mvn -B -ntp verify -Ddataverse.test.jsf.browser=chromium -Dit.test=SearchJT
