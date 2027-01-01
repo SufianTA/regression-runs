@@ -29,6 +29,11 @@ jobs:
           mkdir before after
           echo "raise ValueError('missing bus B9')" > before/check.py
           echo "print('1 device checked')" > after/check.py
+          rc=0
+          regression-runs --expect 'missing bus B8' --expect 'missing bus B9' before after -- python check.py > conflict.log 2>&1 || rc=$?
+          test "$rc" = 2
+          grep -F 'conflicting baseline conditions' conflict.log
+          if grep -F '[before]' conflict.log; then exit 1; fi
           regression-runs --expect 'missing bus B9' --require-line '1 device checked' before after -- python check.py
           regression-runs --expect-line 'ValueError: missing bus B9' --expect-exit 1 --require-line '1 device checked' before after -- python check.py
           rc=0
@@ -100,7 +105,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test -f dist/regression_runs-0.8.1-py3-none-any.whl
-          gh release create v0.8.1 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Regression runs 0.8.1" \
-            --notes "Reject explicit failed and skipped JUnit outcomes even when the command exits zero. Tested on Python 3.10 and 3.14 with real pytest reports."
+          test -f dist/regression_runs-0.8.2-py3-none-any.whl
+          gh release create v0.8.2 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Regression runs 0.8.2" \
+            --notes "Reject conflicting failure text, exit codes and JUnit diagnostics before running either command. Repeated identical conditions still work."

@@ -92,10 +92,20 @@ def check_case(matches, classname, name, side, diagnostic):
     return True
 
 
+class BaselineCondition(argparse.Action):
+    """Keep a wrapper's expectation from silently replacing a different one."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        previous = getattr(namespace, self.dest)
+        if previous is not None and previous != values:
+            raise argparse.ArgumentError(self, "conflicting baseline conditions")
+        setattr(namespace, self.dest, values)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     expected = parser.add_mutually_exclusive_group(required=True)
-    expected.add_argument("--expect", help="a literal fragment of the original failure")
+    expected.add_argument("--expect", action=BaselineCondition, help="a literal fragment of the original failure")
     expected.add_argument(
         "--expect-line", action="append", default=[],
         help="require a complete line on the original run, repeat for multiple lines",
@@ -104,7 +114,8 @@ def main(argv=None):
         "--reject-before-line", action="append", default=[],
         help="stop before running the patch if the baseline prints this complete line",
     )
-    parser.add_argument("--expect-exit", type=int, help="specific positive exit status for the original run")
+    parser.add_argument("--expect-exit", action=BaselineCondition, type=int,
+                        help="specific positive exit status for the original run")
     parser.add_argument(
         "--require-line", action="append", default=[],
         help="require a complete line on the patched run, repeat to check multiple lines",
@@ -117,7 +128,7 @@ def main(argv=None):
         "--junit-case", action="append", default=[], nargs=3, metavar=("FILE", "CLASS", "NAME"),
         help="require a fresh JUnit report where the case fails and then passes, repeat for more cases",
     )
-    parser.add_argument("--junit-failure", metavar="TEXT",
+    parser.add_argument("--junit-failure", action=BaselineCondition, metavar="TEXT",
                         help="require this text in every selected baseline case's failure message or body")
     parser.add_argument(
         "--junit-case-failure", action="append", default=[], nargs=4,

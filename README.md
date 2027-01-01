@@ -8,10 +8,10 @@ A test that passes on both sides of a patch can hide a bug. Run the same command
 
 ## Try it
 
-The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.8.1) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
+The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.8.2) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
 
 ```sh
-python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.8.1/regression_runs-0.8.1-py3-none-any.whl
+python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.8.2/regression_runs-0.8.2-py3-none-any.whl
 ```
 
 Try the following in an empty directory.
@@ -72,6 +72,8 @@ The fragment `missing bus B9` also matches `missing bus B90`. For a specific dev
 regression-runs --expect-line 'ValueError: missing bus B9' --expect-exit 1 \
     --require-line '1 device checked' before after -- python check.py
 ```
+
+If a wrapper and the command line supply different values for the same `--expect`, `--expect-exit` or `--junit-failure` option, the runner exits with status 2 before running either command. Repeating an identical value is safe.
 
 Use either `--expect` for a substring or `--expect-line` for a full line. Repeat `--expect-line` to require several lines in any order. All line checks ignore surrounding whitespace and preserve case. Status alone cannot identify a failure, so `--expect-exit` always needs a message check.
 

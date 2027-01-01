@@ -96,6 +96,12 @@ class VerifyTest(unittest.TestCase):
             )
             self.assertEqual(result, expected)
 
+    def test_repeated_identical_expectations_are_allowed(self):
+        self.assertEqual(self.check_pair(
+            "raise ValueError('wrong value')", "pass", "--expect", "wrong value",
+            "--expect-exit", "1", "--expect-exit=1",
+        ), 0)
+
     def test_invalid_expectations(self):
         for opts in [[], ["--expect-line", "  "], ["--expect-line", "foo\nbar"],
                      ["--expect-exit", "1"], ["--expect", "err", "--expect-exit", "0"],
@@ -194,6 +200,18 @@ class JUnitTest(unittest.TestCase):
                 result = main([*options, *extra, "--expect", "wrong value", "--junit-case", filename, "Grid", "loss",
                                *map(str, dirs), "--", sys.executable, "check.py"])
             return result, (dirs[1] / "ran").exists()
+
+    def test_conflicting_baseline_conditions(self):
+        baseline = self.failure.replace("<failure/>", "<failure>wrong value</failure>")
+        for flags in [
+            ["--expect=missing bus"],
+            ["--expect-exit", "2", "--expect-exit=1"],
+            ["--junit-failure", "wrong voltage", "--junit-failure", "wrong value"],
+        ]:
+            with self.subTest(flags=flags):
+                with self.assertRaises(SystemExit) as err:
+                    self.run_reports(baseline, self.passed, extra=flags)
+                self.assertEqual(err.exception.code, 2)
 
     def test_independent_failure_messages(self):
         loss = self.failure.replace("<failure/>", '<failure message="lost 4"/>')
