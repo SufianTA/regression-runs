@@ -1,0 +1,60 @@
+name: tinyengine regression
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/tiny.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/tinyengine
+          ref: 7b00c568b94bb763b1baed14db7c5d1e9efa9c12
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Check base
+        run: |
+          git merge-base --is-ancestor 47bb283ce9d7e33c6fea623b3792726046dc9cfa HEAD
+          git diff --check 47bb283ce9d7e33c6fea623b3792726046dc9cfa
+      - name: Reproduce underflow in LogSoftmax and run the host regression
+        run: |
+          src=TinyEngine/src/kernels/fp_backward_op/log_softmax_fp.c
+          build_kernel() {
+            "$1" -std=c99 "$2" -Wall -Werror -ITinyEngine/include -Iexamples/openmv_face_mask_detection/codegen/Include tests/kernels/log_softmax_fp.c "$src" -lm -o "$RUNNER_TEMP/test_log_softmax"
+          }
+          git restore --source=47bb283ce9d7e33c6fea623b3792726046dc9cfa "$src"
+          build_kernel gcc -O2
+          rc=0
+          "$RUNNER_TEMP/test_log_softmax" 2> "$RUNNER_TEMP/before" || rc=$?
+          test "$rc" = 1
+          grep -F 'Nonfinite log probability at row 1, channel 0' "$RUNNER_TEMP/before"
+          git restore "$src"
+          for cc in gcc clang; do
+            for opt in -O0 -O2 -Os; do
+              build_kernel "$cc" "$opt"
+              "$RUNNER_TEMP/test_log_softmax"
+              echo "Passed $cc $opt"
+            done
+          done
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.10'
+      - name: Install the example dependencies
+        run: |
+          git submodule update --init --depth=1 mcunet
+          python -m pip install -q 'numpy<2' 'torch==2.2.2+cpu' 'torchvision==0.17.2+cpu' --extra-index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -q 'numpy<2' -r requirements.txt
+      - name: Compare the five upstream code generation examples
+        run: |
+          for target in tiny_training vww vww_patchedbased detection_fpn mcunetv2_se_large; do
+            echo "$target"
+            sh "tests/examples/$target.sh" > "$RUNNER_TEMP/$target.log" 2>&1 || { tail -16 "$RUNNER_TEMP/$target.log"; exit 1; }
+            unzip -q "tests/examples/assets/$target/codegen.zip" -d "$RUNNER_TEMP/$target"
+            diff -qr codegen/ "$RUNNER_TEMP/$target/codegen/"
+            mv codegen "$RUNNER_TEMP/generated-$target"
+          done
