@@ -1,4 +1,4 @@
-name: Verify exact membership counts across factor levels and fractional input
+name: Compare the upstream and patched UpSetR package checks
 on:
   push:
     branches: [main]
@@ -13,88 +13,36 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          repository: hms-dbmi/UpSetR
-          ref: d2dd1d9e9ffc2b3bc47509467f89f37aefe7cb93
-          fetch-depth: 1
+          repository: SufianTA/UpSetR
+          ref: c932edc969316da7257f9bbd059568dd495792ad
+          fetch-depth: 2
           persist-credentials: false
       - name: Install the R package dependencies
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends r-base r-cran-ggplot2 r-cran-gridextra r-cran-plyr r-cran-scales r-cran-knitr r-cran-rmarkdown pandoc
-      - name: Check the counts on the unchanged package
+      - name: Run the same test script and package checks on each revision
         run: |
-          cat > "$RUNNER_TEMP/expression.patch" <<'PATCH'
-          diff --git a/R/fromExpression.R b/R/fromExpression.R
-          index 9639767..616fa90 100644
-          --- a/R/fromExpression.R
-          +++ b/R/fromExpression.R
-          @@ -11,15 +11,18 @@ fromExpression <- function(input){
-             sets <- unique(unlist(intersections))
-             data <- na.omit(data.frame(matrix(NA, ncol = length(sets))))
-             names(data) <- sets
-          -  counts <- lapply(input, function(x) unlist(x))
-          -  names(counts[[1]]) <- NULL
-          -  counts[[1]] <- as.numeric(counts[[1]])
-          -  
-          +  counts <- unlist(input)
-          +  if (is.factor(counts)) counts <- as.character(counts)
-          +  counts <- as.numeric(counts)
-          +  if (any(!is.finite(counts) | counts < 0 | counts != trunc(counts))) {
-          +    stop("Intersection counts must be finite, non-negative whole numbers.")
-          +  }
-          +
-             for(i in seq(intersections)) {
-               cols <- match(names(data), intersections[[i]])
-               cols[!is.na(cols)] <- 1
-               cols[is.na(cols)] <- 0
-          -    cols <- rep(cols, times = counts[[1]][i])
-          +    cols <- rep(cols, times = counts[i])
-               cols <- matrix(cols, ncol = length(sets), byrow = T)
-               cols <- data.frame(cols)
-               names(cols) <- sets
-          diff --git a/tests/fromExpression.R b/tests/fromExpression.R
-          new file mode 100644
-          index 0000000..a3a06bb
-          --- /dev/null
-          +++ b/tests/fromExpression.R
-          @@ -0,0 +1,17 @@
-          +library(UpSetR)
-          +
-          +# Repeated memberships must be counted exactly, including zero-count sets.
-          +expected <- data.frame(A = c(1, 1, 1), B = c(0, 0, 1), C = c(0, 0, 0))
-          +counts <- c(A = 2, "A&B" = 1, C = 0)
-          +stopifnot(identical(fromExpression(counts), expected))
-          +
-          +# Factor codes depend on the order of the levels, not the counts.
-          +labels <- factor(c("2", "1", "0"), levels = c("2", "0", "1"))
-          +names(labels) <- names(counts)
-          +stopifnot(identical(fromExpression(labels), expected))
-          +
-          +for (bad in c(0.5, 1.9, -1, NA_real_, Inf)) {
-          +  result <- tryCatch(fromExpression(c(A = 1, B = bad)), error = identity)
-          +  stopifnot(inherits(result, "error"),
-          +            grepl("non-negative whole numbers", conditionMessage(result)))
-          +}
-          PATCH
-          git apply --index "$RUNNER_TEMP/expression.patch"
-          git diff --cached --check
-          git restore --source=HEAD -- R/fromExpression.R
-          Rscript - <<'RS'
-          source("R/fromExpression.R")
-          labels <- factor(c("2","1","0"),levels=c("2","0","1"))
-          names(labels) <- c("A","A&B","C")
-          print(fromExpression(labels))
-          print(fromExpression(c(A=1,B=1.9)))
-          stopifnot(nrow(fromExpression(labels))==6, nrow(fromExpression(c(A=1,B=1.9)))==2)
-          RS
-          sudo R CMD INSTALL .
-          rc=0
-          Rscript tests/fromExpression.R || rc=$?
-          test "$rc" = 1
-          git restore R/fromExpression.R
-      - name: Test the updated converter and check the installed package
-        run: |
-          sudo R CMD INSTALL .
-          Rscript tests/fromExpression.R
-          R CMD build --no-build-vignettes --no-manual .
-          R CMD check --no-build-vignettes --no-manual --timings UpSetR_*.tar.gz
+          git diff --check HEAD^
+          git worktree add --detach "$RUNNER_TEMP/parent" HEAD^
+          for kind in parent patch; do
+            (
+              if [ "$kind" = parent ]; then cd "$RUNNER_TEMP/parent"; fi
+              echo "$kind $(git rev-parse HEAD)"
+              sudo R CMD INSTALL .
+              Rscript - <<'RS'
+              library(UpSetR)
+              counts <- factor(c("2","1","0"),levels=c("2","0","1"))
+              names(counts) <- c("A","A&B","C")
+              print(fromExpression(counts))
+              print(tryCatch(fromExpression(c(A=1,B=1.9)), error=conditionMessage))
+              RS
+              rc=0
+              Rscript "$GITHUB_WORKSPACE/tests/fromExpression.R" || rc=$?
+              if [ "$kind" = parent ]; then test "$rc" = 1; else test "$rc" = 0; fi
+              R CMD build --no-build-vignettes --no-manual .
+              R CMD check --no-build-vignettes --no-manual --timings UpSetR_*.tar.gz
+              grep 'WARNING' UpSetR.Rcheck/00check.log > "$RUNNER_TEMP/$kind-warnings" || true
+            )
+          done
+          diff -u "$RUNNER_TEMP/parent-warnings" "$RUNNER_TEMP/patch-warnings"
