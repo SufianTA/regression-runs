@@ -1,0 +1,41 @@
+name: Read every CDX block through the offsets recorded in index.idx
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/zipnum.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/js-wacz
+          ref: 1c957a2bae3432ab7c16c57d0414b7822eaee7a9
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Check patch and install dependencies
+        run: |
+          test "$(git rev-parse HEAD^)" = a0ab7b00e72b959544461c8304ed84e4bdb046dd
+          git diff --check HEAD^ HEAD
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run the new test against the original code
+        run: |
+          git restore --source=HEAD^ -- index.js
+          status=0
+          node --test --test-name-pattern='ZipNum blocks' index.test.js > "$RUNNER_TEMP/before" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/before"
+          test "$status" = 1
+          grep -F "3001" "$RUNNER_TEMP/before"
+          git restore -- index.js
+      - name: Verify the fix
+        run: |
+          node --test --test-name-pattern='ZipNum blocks' index.test.js
+          npm run lint
+          npm test
