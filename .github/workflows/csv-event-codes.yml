@@ -1,0 +1,111 @@
+name: Check CSV event codes through WFDB annotation files
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/csv-event-codes.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  roundtrip:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: MIT-LCP/wfdb-python
+          ref: 43157fe6aa897fc712b5aaa77d0d8d96cfbac792
+          persist-credentials: false
+      - name: Compare numeric event codes and run offline tests
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user uv
+          export PATH="$HOME/.local/bin:$PATH"
+          cat > "$RUNNER_TEMP/events.diff" <<'DIFF'
+          --- a/src/wfdb/io/convert/csv.py
+          +++ b/src/wfdb/io/convert/csv.py
+          @@ -467,10 +467,14 @@
+               # NOTE: No need to write input checks here since the Annotation class
+               # should handle them (except verifying the CSV input format which is for
+               # Pandas)
+          +    # Keep descriptions such as "001" as text. Without a header the second
+          +    # column can be either a description or a duration.
+               if header:
+          -        df_CSV = pd.read_csv(file_name, delimiter=delimiter)
+          +        df_CSV = pd.read_csv(file_name, delimiter=delimiter, dtype={"description": str})
+               else:
+          -        df_CSV = pd.read_csv(file_name, delimiter=delimiter, header=None)
+          +        df_CSV = pd.read_csv(
+          +            file_name, delimiter=delimiter, header=None, dtype={1: str, 2: str}
+          +        )
+               if verbose:
+                   print("Successfully read CSV")
+           
+          @@ -488,6 +492,7 @@
+                       print("Converting durations to single time-point events")
+                   if not header:
+                       df_CSV.columns = ["onset", "duration", "description"]
+          +            df_CSV["duration"] = pd.to_numeric(df_CSV["duration"])
+                   df_out = format_ann_from_df(_check_events(df_CSV))
+               else:
+                   raise Exception("""The number of columns in the CSV was not
+          --- a/tests/io/test_convert.py
+          +++ b/tests/io/test_convert.py
+          @@ -1339,6 +1339,33 @@
+                   assert ann.symbol == ['"', '"']
+                   assert ann.aux_note == ["p-wave", "qrs"]
+           
+          +    @pytest.mark.parametrize("header", [True, False])
+          +    @pytest.mark.parametrize(
+          +        "columns, rows, samples, notes",
+          +        [
+          +            ("onset,description", "0.5,001\n1.0,002\n", [50, 100], ["001", "002"]),
+          +            (
+          +                "onset,duration,description",
+          +                "0.5,,001\n1.0,0.5,002\n",
+          +                [50, 100, 150],
+          +                ["001", "(002", "002)"],
+          +            ),
+          +        ],
+          +    )
+          +    def test_numeric_descriptions(self, tmp_path, header, columns, rows, samples, notes):
+          +        """Keep leading zeros in event codes in memory and on disk."""
+          +        csv_file = tmp_path / "events.csv"
+          +        csv_file.write_text((columns + "\n" if header else "") + rows)
+          +
+          +        ann = csv2ann(str(csv_file), fs=100, header=header, record_only=True)
+          +        assert ann.aux_note == notes
+          +        assert ann.sample.tolist() == samples
+          +
+          +        csv2ann(str(csv_file), fs=100, header=header, write_dir=str(tmp_path))
+          +        saved = wfdb.read_annotations(tmp_path / "events.atr")
+          +        assert saved.aux_note == notes
+          +        assert saved.sample.tolist() == samples
+          +
+               def test_time_onsets_rounded(self, tmp_path):
+                   """Time onsets are rounded to the nearest sample, not truncated."""
+                   csv_file = tmp_path / "example.csv"
+          --- /dev/null
+          +++ b/changelog.d/csv2ann-description-text.rst
+          @@ -0,0 +1,3 @@
+          +**Keep numeric event descriptions as text in csv2ann**
+          +  ``csv2ann`` now preserves leading zeros in descriptions such as ``001``
+          +  when returning annotations or writing an annotation file.
+          DIFF
+          git apply --check "$RUNNER_TEMP/events.diff"
+          git apply --include=tests/io/test_convert.py "$RUNNER_TEMP/events.diff"
+          uv run --python 3.12 python -c 'import pandas; print(pandas.__version__)'
+          if uv run pytest -q tests/io/test_convert.py -k numeric_descriptions > "$RUNNER_TEMP/before.log" 2>&1; then
+            echo "Unexpected pass on parent"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/before.log"
+          grep -F '4 failed' "$RUNNER_TEMP/before.log"
+          grep -F 'aux_note' "$RUNNER_TEMP/before.log"
+          git apply --exclude=tests/io/test_convert.py "$RUNNER_TEMP/events.diff"
+          uv run pytest -q tests/io/test_convert.py::TestCsv2Ann
+          uv run ruff format --check .
+          uv run ruff check .
+          uv run towncrier build --draft
+          uv run pytest -q -m "not network" -n 2
+          uv run --with pandas==2.2.3 pytest -q tests/io/test_convert.py::TestCsv2Ann
