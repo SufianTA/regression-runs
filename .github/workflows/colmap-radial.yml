@@ -1,1 +1,92 @@
-cat: six/colmap.yml: No such file or directory
+name: Check DAAAM radial camera conversion
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/colmap-radial.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  camera:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: MIT-SPARK/DAAAM
+          ref: 159f8daf1cf508b316c813890bdc164626842ff4
+          persist-credentials: false
+      - name: Check the binary reader, distortion vector and projected pixel
+        run: |
+          set -euo pipefail
+          python3.12 -m venv "$RUNNER_TEMP/test"
+          source "$RUNNER_TEMP/test/bin/activate"
+          pip install --quiet 'numpy==1.26.4' python-dotenv 'opencv-python-headless==4.11.0.86'
+          export PYTHONPATH=src
+          mkdir -p tests
+          cat > tests/test_colmap.py <<'PY'
+          import struct
+          import tempfile
+          import unittest
+          from pathlib import Path
+
+          from daaam.utils.colmap import camera_to_camera_info, read_cameras_binary
+
+
+          class CameraInfoTest(unittest.TestCase):
+              def convert(self, model, params):
+                  with tempfile.TemporaryDirectory() as directory:
+                      path = Path(directory) / "cameras.bin"
+                      header = struct.pack("<QiiQQ", 1, 7, model, 640, 480)
+                      path.write_bytes(header + struct.pack(f"<{len(params)}d", *params))
+                      return camera_to_camera_info(read_cameras_binary(path)[7])
+
+              def test_simple_radial(self):
+                  info = self.convert(2, [500, 320, 240, -0.1])
+                  self.assertEqual(info["D"], [-0.1, 0.0, 0.0, 0.0])
+
+              def test_radial(self):
+                  info = self.convert(3, [500, 320, 240, -0.1, 0.02])
+                  self.assertEqual(info["D"], [-0.1, 0.02, 0.0, 0.0])
+                  self.assertEqual(info["K"], [500, 0, 320, 0, 500, 240, 0, 0, 1])
+
+              def test_pinhole_and_opencv(self):
+                  pinhole = self.convert(0, [500, 320, 240])
+                  self.assertEqual(pinhole["D"], [0.0] * 4)
+                  opencv = self.convert(4, [500, 510, 320, 240, -0.1, 0.02, 0.03, -0.04])
+                  self.assertEqual(opencv["D"], [-0.1, 0.02, 0.03, -0.04])
+          PY
+          rc=0
+          python -m unittest discover -s tests -v > "$RUNNER_TEMP/red" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/red"
+          test "$rc" = 1
+          grep -F 'FAILED (failures=2)' "$RUNNER_TEMP/red"
+          git apply --whitespace=error - <<'DIFF'
+          --- a/src/daaam/utils/colmap.py
+          +++ b/src/daaam/utils/colmap.py
+          @@ -89,4 +89,9 @@
+                   cx = params[1]
+                   cy = params[2]
+          +        # Only the perspective models use the radial-tangential polynomial.
+          +        if model in (2, 3):
+          +            D[0] = params[3]  # k1
+          +        if model == 3:
+          +            D[1] = params[4]  # k2
+
+               elif model == 4:  # OPENCV
+          DIFF
+          git diff --check
+          python -m unittest discover -s tests -v
+          python - <<'PY'
+          from daaam.utils.colmap import Camera, camera_to_camera_info
+          import cv2, numpy as np
+          for model, ks in ((2, [-.1]), (3, [-.1,.02])):
+              c = Camera(1, model, 640, 480, np.array([500.,320.,240.,*ks]))
+              info = camera_to_camera_info(c)
+              xy = np.array([[.5,0.], [.1,.3], [-.2,-.4], [0.,0.]])
+              r2 = (xy**2).sum(axis=1)
+              expected = 500*xy*(1 + ks[0]*r2 + (ks[1] if model==3 else 0)*r2**2)[:,None]+[320,240]
+              proj,_ = cv2.projectPoints(np.column_stack([xy,np.ones(4)]), np.zeros(3), np.zeros(3), np.array(info['K']).reshape(3,3), np.array(info['D']))
+              print(model, proj[0,0,:])
+              np.testing.assert_allclose(proj[:,0,:],expected,rtol=0,atol=1e-10)
+          PY
