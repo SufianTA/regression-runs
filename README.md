@@ -8,7 +8,13 @@ A test that passes on both sides of a patch can hide a bug. Run the same command
 
 ## Try it
 
-Install from this checkout with `python -m pip install .`. The CLI has no runtime dependencies beyond Python 3.10 or later. You can also use `python verify.py` without installing.
+The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.1.0) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
+
+```sh
+python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.1.0/regression_runs-0.1.0-py3-none-any.whl
+```
+
+Try the following in an empty directory.
 
 ```sh
 mkdir -p before after
@@ -48,6 +54,7 @@ The links pair each proposed change with a pinned test run. The [combined workfl
 | --- | --- | --- |
 | [pandapower #3468](https://github.com/e2nIEE/pandapower/pull/3468) | The IEEE 14- and 118-bus imports lost all 15 shunts. Both patched models converge with the full inventories. | [15 devices checked](https://github.com/SufianTA/regression-runs/actions/runs/53081139038/job/164370906993) |
 | [HEMCO #387](https://github.com/geoschem/HEMCO/pull/387) | At 3.7°W a 60-minute offset selected UTC−1. An explicit units setting selects UTC+1. | [10 clock cases](https://github.com/SufianTA/regression-runs/actions/runs/53081711369/job/164372758611) |
+| [KempnerForge #847](https://github.com/KempnerInstitute/KempnerForge/pull/847) | The resume test looked for batches after the loader began reporting global samples. | [8,277 CPU tests passed](https://github.com/SufianTA/regression-runs/actions/runs/53079689447/job/164366222518) |
 | [MITx grading #377](https://github.com/mitodl/mitx-grading-library/pull/377) | A submission of −0.005° fell outside a 0.01° tolerance around zero. | [48 tests](https://github.com/SufianTA/regression-runs/actions/runs/53081139038/job/164370906911) |
 | [WFDB #1135](https://github.com/MIT-LCP/wfdb-python/pull/1135) | A 64-bit counter reset looked like a forward tick. | [98 tests](https://github.com/SufianTA/regression-runs/actions/runs/53081139038/job/164370906910) |
 | [Optical Link Budget #3](https://github.com/MIT-STARLab/Optical-Link-Budget/pull/3) | A small receiver collected a fraction of 2 × 10⁻¹⁸ that rounded to zero in the original calculation. | [2 tests](https://github.com/SufianTA/regression-runs/actions/runs/53081139038/job/164370906886) |
