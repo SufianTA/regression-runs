@@ -1,4 +1,4 @@
-name: Check the installed Hydra timing CLI on a one-frame log
+name: Run the installed command and all hooks with package imports sorted
 on:
   push:
     branches: [main]
@@ -14,16 +14,16 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: SufianTA/Hydra
-          ref: 7e67cbc94325e3a32fa956113fa6f21f3aca5481
-          fetch-depth: 2
+          ref: e4d97bcdb0fdac1040ef4eba9476c66ba0a0db1e
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Install the original wheel outside the source tree
         run: |
-          git diff --check HEAD^
-          git worktree add --detach "$RUNNER_TEMP/base" HEAD^
+          git diff --check 2e58a35baea629eee8838409771876acff015daf
+          git worktree add --detach "$RUNNER_TEMP/base" 2e58a35baea629eee8838409771876acff015daf
           python -m pip install pytest pre-commit "$RUNNER_TEMP/base/eval"
           cd "$RUNNER_TEMP"
           rc=0
