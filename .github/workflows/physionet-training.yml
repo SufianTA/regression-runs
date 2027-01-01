@@ -1,0 +1,67 @@
+name: Check the pending training notice on PhysioNet
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/physionet-training.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: MIT-LCP/physionet-build
+          ref: 6b21a1af0414cb6cebeb0de931356645c7816691
+          persist-credentials: false
+      - name: Prepare a regression test and the template change
+        run: |
+          git apply - <<'DIFF'
+          --- a/physionet-django/project/test_views.py
+          +++ b/physionet-django/project/test_views.py
+          @@ -1290,6 +1290,7 @@
+                   response = self.client.get(reverse('published_project', args=(project.slug, project.version)))
+           
+                   self.assertContains(response, 'Your training report is under review.')
+          +        self.assertContains(response, f'check its status on the <a href="{reverse("edit_training")}">Training</a>')
+           
+               def test_each_required_training_type_must_be_completed(self):
+                   """
+          --- a/physionet-django/project/templates/project/training_requirements.html
+          +++ b/physionet-django/project/templates/project/training_requirements.html
+          @@ -1,7 +1,7 @@
+           {% if requires_training and not has_required_training %}
+             {% if has_training_under_review %}
+               <li>
+          -      Your training report is under review. You can check its status on the <a href="{% url 'edit_certification' %}">Certification</a> page.
+          +      Your training report is under review. You can check its status on the <a href="{% url 'edit_training' %}">Training</a> page.
+               </li>
+             {% else %}
+               <li>complete required training:</li>
+          DIFF
+          git diff --check
+          git show HEAD:physionet-django/project/templates/project/training_requirements.html > "$RUNNER_TEMP/parent.html"
+          docker build -t physionet:latest .
+      - name: Check the new assertion on the parent template
+        run: |
+          sed '/^coverage run/,$d' docker/test-entrypoint.sh > "$RUNNER_TEMP/before.sh"
+          echo 'python manage.py test project.test_views.TestAccessPublished.test_all_trainings_under_review --keepdb' >> "$RUNNER_TEMP/before.sh"
+          docker compose -f docker/docker-compose.test.yml run --rm --entrypoint bash \
+            -v "$RUNNER_TEMP/parent.html:/code/physionet-django/project/templates/project/training_requirements.html:ro" \
+            -v "$RUNNER_TEMP/before.sh:/tmp/before.sh:ro" test /tmp/before.sh > "$RUNNER_TEMP/result" 2>&1 && exit 1 || test $? = 1
+          grep -F 'FAIL: test_all_trainings_under_review' "$RUNNER_TEMP/result"
+          grep -F 'AssertionError:' "$RUNNER_TEMP/result" | cut -c1-150
+          grep -F 'FAILED (failures=1)' "$RUNNER_TEMP/result"
+          docker compose -f docker/docker-compose.test.yml down
+      - name: Run the complete Docker test suite with the updated template
+        run: |
+          docker compose -f docker/docker-compose.test.yml run --rm test > "$RUNNER_TEMP/suite" 2>&1 || {
+            grep -E '^(FAIL:|ERROR:|Ran |FAILED|Traceback|[A-Za-z]+Error:)' "$RUNNER_TEMP/suite" | tail -40 | cut -c1-150
+            exit 1
+          }
+          grep -E '^(Ran |OK|TOTAL|test_all_trainings_under_review)' "$RUNNER_TEMP/suite"
+      - name: Remove test services
+        if: always()
+        run: docker compose -f docker/docker-compose.test.yml down
