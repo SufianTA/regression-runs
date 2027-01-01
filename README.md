@@ -74,6 +74,7 @@ The links pair each proposed change with a pinned test run. The [combined workfl
 
 | Project | What to look for | Evidence |
 | --- | --- | --- |
+| [Hydra #265](https://github.com/MIT-SPARK/Hydra/pull/265) | Install the evaluation wheel outside the checkout. The original CLI cannot load its commands. The patched CLI reports 2 ms for objects and 1 ms for rooms on a one-frame log. | [Wheel and hooks](https://github.com/SufianTA/regression-runs/actions/runs/53097842273) |
 | [PEAR #53](https://github.com/mit-han-lab/pear/pull/53) | When two runs have disjoint sample IDs, the report now distinguishes that case from a missing run. Two failures on the parent, 17 tests passing on the patch. | [CPU tests and hooks](https://github.com/SufianTA/regression-runs/actions/runs/53096769808) |
 | [cem #28](https://github.com/IQSS/cem/pull/28) | Four rows split evenly between two groups gave four lengths of one. Six assertions now pass across single and imputed matches. Clean package checks still report the same two Surv errors on both revisions. | [R comparison](https://github.com/SufianTA/regression-runs/actions/runs/53097046488) |
 | [LOGos #4](https://github.com/mitdbg/logos/pull/4) | The parser read part of a caller's field name as a template position. Both `request_id` and `request_1` now produce the same IDs as `RequestId`. | [Two parent exceptions, three passing field names](https://github.com/SufianTA/regression-runs/actions/runs/53093117733) |
