@@ -1,0 +1,121 @@
+name: Compare binary PCD header offsets and all project hooks
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/kiss-pcd-offset.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: MIT-SPARK/KISS-Matcher
+          ref: 8b58b118e00c7a5a22448741f8d956d638a44ae2
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Verify payload positions without compiling the optional registration backend
+        run: |
+          python -m pip install numpy pre-commit
+          cat > "$RUNNER_TEMP/offset.patch" <<'PATCH'
+          diff --git a/python/kiss_matcher/io_utils.py b/python/kiss_matcher/io_utils.py
+          index 7f1e17b..f3189a5 100644
+          --- a/python/kiss_matcher/io_utils.py
+          +++ b/python/kiss_matcher/io_utils.py
+          @@ -13,7 +13,6 @@ def read_pcd(pcd_path):
+               """
+               # First, read the header as text to determine format
+               header_info = {}
+          -    header_lines = []
+           
+               with open(pcd_path, 'rb') as f:
+                   while True:
+          @@ -27,8 +26,6 @@ def read_pcd(pcd_path):
+                       else:
+                           line_str = line.strip()
+           
+          -            header_lines.append(line_str)
+          -
+                       if line_str.startswith('VERSION'):
+                           header_info['version'] = line_str.split()[1]
+                       elif line_str.startswith('FIELDS'):
+          @@ -51,8 +48,7 @@ def read_pcd(pcd_path):
+                           header_info['data'] = line_str.split()[1]
+                           break
+           
+          -    # Calculate header size in bytes
+          -    header_size = sum(len(line.encode('utf-8')) + 1 for line in header_lines)
+          +        header_size = f.tell()
+           
+               # Read point data
+               if header_info.get('data', '').upper() == 'ASCII':
+          diff --git a/python/tests/test_pcd.py b/python/tests/test_pcd.py
+          new file mode 100644
+          index 0000000..aa86b95
+          --- /dev/null
+          +++ b/python/tests/test_pcd.py
+          @@ -0,0 +1,31 @@
+          +import struct
+          +import tempfile
+          +import unittest
+          +from pathlib import Path
+          +
+          +import numpy as np
+          +from kiss_matcher.io_utils import read_pcd
+          +
+          +
+          +class TestPCD(unittest.TestCase):
+          +    def test_binary_payload_offset(self):
+          +        lines = [
+          +            "VERSION 0.7",
+          +            "FIELDS x y z",
+          +            "SIZE 4 4 4",
+          +            "TYPE F F F",
+          +            "COUNT 1 1 1",
+          +            "WIDTH 2",
+          +            "HEIGHT 1",
+          +            "POINTS 2",
+          +            "DATA binary",
+          +        ]
+          +        points = [[1, 2, 3], [-4, 5, 6]]
+          +        payload = b"".join(struct.pack("<fff", *xyz) for xyz in points)
+          +        with tempfile.TemporaryDirectory() as tmp:
+          +            path = Path(tmp) / "points.pcd"
+          +            for eol in ("\n", "\r\n", "  \n"):
+          +                with self.subTest(eol=eol):
+          +                    header = eol.join(lines) + eol
+          +                    path.write_bytes(header.encode() + payload)
+          +                    np.testing.assert_array_equal(read_pcd(path), points)
+          PATCH
+          mkdir -p "$RUNNER_TEMP/kiss_matcher"
+          export PYTHONPATH="$RUNNER_TEMP"
+          cp python/kiss_matcher/io_utils.py "$RUNNER_TEMP/kiss_matcher"
+          git apply --index "$RUNNER_TEMP/offset.patch"
+          rc=0
+          python -m unittest discover -s python/tests -p test_pcd.py > "$RUNNER_TEMP/base.log" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/base.log"
+          test "$rc" = 1
+          grep -F 'FAILED (failures=2)' "$RUNNER_TEMP/base.log"
+          cp python/kiss_matcher/io_utils.py "$RUNNER_TEMP/kiss_matcher"
+          python -m unittest discover -s python/tests -p test_pcd.py
+          git diff --cached --check
+      - name: Compare all project hooks and identify pre-existing failures
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/original" HEAD
+          run_hooks() {
+            rc=0
+            pre-commit run --all-files > "$RUNNER_TEMP/$1.log" 2>&1 || rc=$?
+            cat "$RUNNER_TEMP/$1.log"
+            git diff --name-only
+            echo "$rc" > "$RUNNER_TEMP/$1.status"
+          }
+          (cd "$RUNNER_TEMP/original" && run_hooks original)
+          run_hooks patched
+          diff -u "$RUNNER_TEMP/original.log" "$RUNNER_TEMP/patched.log" || true
+          test "$(cat "$RUNNER_TEMP/patched.status")" = 0
