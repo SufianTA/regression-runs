@@ -54,7 +54,10 @@ jobs:
                           return json.loads(result.content[0].text)
 
                       assert (await call("compile_opendss_file", dss_file=str(master)))["success"]
-                      for limit in [15, 1, 15]:
+                      for limit, load in [(15, 500), (1, 2000), (15, 2000)]:
+                          if limit == 1:
+                              change = await call("edit_element", element_class="load", element_name="demand", properties={"kW": load})
+                              assert change["success"], change
                           reply = await call("solve_snapshot", max_iterations=limit)
                           print(limit, reply, flush=True)
                           status = reply["payload"]
