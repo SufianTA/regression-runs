@@ -1,0 +1,42 @@
+name: Verify JIT argument handling with JAX on CPU
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/jit-options.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/dgppo
+          ref: 2cbe14f0f75c9b2c4f0638305a5bd1f21ca1173b
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Check patch and install dependencies
+        run: |
+          test "$(git rev-parse HEAD^)" = bf9ff80ebc7f135121b9fe1658800bdb106b8c20
+          git diff --check HEAD^ HEAD
+          python -m pip install 'jax[cpu]==0.4.35' 'numpy==1.26.4' 'flax==0.10.2' 'optax==0.2.4' 'orbax-checkpoint==0.10.3' 'chex==0.1.87' einops jaxtyping matplotlib rich
+          python -c 'import jax, inspect; print(inspect.signature(jax.jit))'
+      - name: Run the new test against the original code
+        run: |
+          git restore --source=HEAD^ -- dgppo/utils/utils.py
+          status=0
+          python -m unittest discover -s tests -p test_jax_jit_np.py -v > "$RUNNER_TEMP/before" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/before"
+          test "$status" = 1
+          grep -F "test_static_position" "$RUNNER_TEMP/before"
+          git restore -- dgppo/utils/utils.py
+      - name: Verify the fix
+        run: |
+          python -m unittest discover -s tests -p test_jax_jit_np.py -v
+          python -m pip check
+          python -m compileall -q dgppo/utils
