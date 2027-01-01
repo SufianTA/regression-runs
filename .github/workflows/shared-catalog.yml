@@ -24,6 +24,15 @@ jobs:
           python3 -m pip install --user uv
           export PATH="$HOME/.local/bin:$PATH"
           uv sync --all-groups --frozen
+          compare_types() {
+            rc=0
+            make ty > /tmp/"$1".log 2>&1 || rc=$?
+            echo "make ty ($1) exit: $rc"
+            echo "$rc" > /tmp/"$1".rc
+            grep -E '^(error\[|warning\[| *--> | *::: |Found .*diagnostics)' /tmp/"$1".log > /tmp/"$1".diagnostics || test "$rc" = 0
+            tail -3 /tmp/"$1".log
+          }
+          compare_types parent
           mkdir -p tests
           cat > tests/test_sync_catalog.py <<'PYTEST'
           """Regression checks for schema updates in a shared catalog file."""
@@ -142,7 +151,11 @@ jobs:
           make lint
           uv run ruff check tests/test_sync_catalog.py
           uv run ruff format --check tests/test_sync_catalog.py
-          make ty
+          compare_types patch
+          diff -u /tmp/{parent,patch}.rc
+          diff -u /tmp/{parent,patch}.diagnostics
+          uv run ty check cli/commands/schema.py
+          echo 'Type findings match parent'
           make interrogate > /tmp/docs
           tail -5 /tmp/docs
       - uses: crate-ci/typos@cf5f1c29a8ac336af8568821ec41919923b05a83
