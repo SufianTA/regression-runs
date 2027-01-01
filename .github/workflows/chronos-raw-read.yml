@@ -1,0 +1,48 @@
+name: Check raw file round trips followed by another persistent command
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/chronos-raw-read.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: sethrojas21/chronos
+          ref: ae3139353a78a4a2ad5a32f51b2c4e4075658886
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Exercise the CLI with its own workspace fixture and no database
+        run: |
+          python -m pip install pytest 'typer>=0.25.1' sqlglot 'psycopg[binary]>=3.1'
+          export PYTHONPATH="$PWD/packages/chronos-core/src"
+          cat >> tests/test_cli.py <<'PY'
+
+          @pytest.mark.parametrize("payload", [b"report", b"null", b"  \n", b"1e400"])
+          def test_raw_file_followed_by_command(workspace_connection, payload):
+              from chronos_core.workspace import ChronosFSStore
+              workspace_connection.filesystem = MagicMock(spec=ChronosFSStore)
+              session = workspace_connection.checkout.return_value.fs
+              session.read_file.return_value = payload
+              result = runner.invoke(app, ["--persistent"], input="fs read /report\nbranch list\n")
+              print(payload, result.exit_code, result.stdout, repr(result.exception))
+              session.read_file.assert_called_once_with("/report")
+              if payload == b"1e400":
+                  assert isinstance(result.exception, ValueError)
+                  assert "Out of range float" in str(result.exception)
+                  assert not result.stdout
+                  return
+              first, second = [json.loads(line) for line in result.stdout.splitlines()]
+              assert second["result"] == ["main"]
+              assert first["result"] is None
+              assert first["output"] == ("report" if payload == b"report" else None)
+          PY
+          python -m pytest -s -q tests/test_cli.py -k 'test_raw_file_followed_by_command or test_one_workspace_serves_many_commands or test_native_filesystem_commands'
