@@ -90,8 +90,8 @@ jobs:
           +    def test_invalid_time(self, tmp_path, header, row, column):
           +        """Identify the invalid field without treating a bad duration as blank."""
           +        csv_file = tmp_path / "events.csv"
-          +        columns = "onset,duration,description\\n" if header else ""
-          +        csv_file.write_text(f"{columns}0.5,,a\\n{row}\\n")
+          +        columns = "onset,duration,description\n" if header else ""
+          +        csv_file.write_text(f"{columns}0.5,,a\n{row}\n")
           +
           +        with pytest.raises(ValueError, match=f"Row 2 .*invalid {column}"):
           +            csv2ann(str(csv_file), fs=100, header=header, record_only=True)
@@ -115,7 +115,7 @@ jobs:
           fi
           cat "$RUNNER_TEMP/before.log"
           grep -F '8 failed' "$RUNNER_TEMP/before.log"
-          grep -F 'test_invalid_time' "$RUNNER_TEMP/before.log"
+          grep -F 'TypeError:' "$RUNNER_TEMP/before.log"
           git apply --exclude=tests/io/test_convert.py "$RUNNER_TEMP/events.diff"
           uv run pytest -q tests/io/test_convert.py::TestCsv2Ann
           uv run ruff format --check .
