@@ -1,0 +1,77 @@
+name: Kempner project checks
+on:
+  push:
+    paths:
+      - .github/workflows/kempner.yml
+      - resume.patch
+      - check_storage.py
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  handbook:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: SufianTA/kempner-computing-handbook
+          ref: 51120ce28418a622d97a46b6722ef7c35e16b326
+          path: handbook
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+          enable-cache: false
+      - run: make build
+        working-directory: handbook
+      - run: python3 check_storage.py
+  resume:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: KempnerInstitute/KempnerForge
+          ref: 286ed60302d36b232fa51489a1935f76a015b795
+          path: forge
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+          enable-cache: false
+      - name: Check the exact patch on the reported revision
+        working-directory: forge
+        run: |
+          git apply --check ../resume.patch
+          git apply ../resume.patch
+          git diff --check
+      - name: Exercise both versions of the log check
+        working-directory: forge
+        run: |
+          uv venv ../harness
+          uv pip install --python ../harness/bin/python pytest ruff
+          ../harness/bin/ruff check tests/smoke/test_smoke.py tests/unit/test_smoke_resume_markers.py
+          ../harness/bin/ruff format --check --diff tests/smoke/test_smoke.py tests/unit/test_smoke_resume_markers.py
+          mkdir ../old
+          cp -r tests ../old/tests
+          git show HEAD:tests/smoke/test_smoke.py > ../old/tests/smoke/test_smoke.py
+          ../harness/bin/python ../verify.py --expect "dataloader skip_batches not restored" ../old . -- ../harness/bin/python -m pytest --noconftest -q tests/unit/test_smoke_resume_markers.py
+      - name: Project environment
+        working-directory: forge
+        run: uv sync --extra video
+      - name: Lint, format and type checks
+        working-directory: forge
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run pyright kempnerforge/
+      - name: CPU unit suite
+        working-directory: forge
+        run: uv run pytest tests/unit/ -q --timeout=60
