@@ -2,16 +2,16 @@
 
 A test that passes on both sides of a patch can hide a bug. Run the same command in two worktrees and check three things.
 
-1. The original exits with an error that contains the expected message.
+1. The original fails with the specified message and, optionally, the expected exit status.
 2. The patch exits successfully.
 3. If you specify `--require-line`, the patched output also contains each complete line you asked for. This catches checks that exit zero after skipping the work.
 
 ## Try it
 
-The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.1.0) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
+The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.2.0) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
 
 ```sh
-python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.1.0/regression_runs-0.1.0-py3-none-any.whl
+python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.2.0/regression_runs-0.2.0-py3-none-any.whl
 ```
 
 Try the following in an empty directory.
@@ -25,6 +25,17 @@ regression-runs --expect 'missing bus B9' --require-line '1 device checked' \
 ```
 
 Change the second script to print `11 devices checked` or only `skipped`. Both commands still exit successfully on the patched side. The runner now fails because the required line is absent.
+
+## Distinguish similar failures
+
+The fragment `missing bus B9` also matches `missing bus B90`. For a specific device, match the complete diagnostic and distinguish the expected exit code from an error starting the test.
+
+```sh
+regression-runs --expect-line 'ValueError: missing bus B9' --expect-exit 1 \
+    --require-line '1 device checked' before after -- python check.py
+```
+
+Use either `--expect` for a substring or `--expect-line` for a full line. Repeat `--expect-line` to require several lines in any order. Both line checks ignore surrounding whitespace and preserve case. Status alone cannot identify a failure, so `--expect-exit` always needs a message check.
 
 ## Check a real patch
 
@@ -52,6 +63,7 @@ The links pair each proposed change with a pinned test run. The [combined workfl
 
 | Project | What to look for | Evidence |
 | --- | --- | --- |
+| [Bag Nabit #6](https://github.com/harvard-lil/bag-nabit/pull/6) | A nested file output failed on both copy and hard link. The full suite has the same nine failures and two errors on both revisions. | [5 path tests on Python 3.11–3.13](https://github.com/SufianTA/regression-runs/actions/runs/53085038439) |
 | [pandapower #3468](https://github.com/e2nIEE/pandapower/pull/3468) | The IEEE 14- and 118-bus imports lost all 15 shunts. Both patched models converge with the full inventories. | [15 devices checked](https://github.com/SufianTA/regression-runs/actions/runs/53081139038/job/164370906993) |
 | [HEMCO #387](https://github.com/geoschem/HEMCO/pull/387) | At 3.7°W a 60-minute offset selected UTC−1. An explicit units setting selects UTC+1. | [10 clock cases](https://github.com/SufianTA/regression-runs/actions/runs/53081711369/job/164372758611) |
 | [KempnerForge #847](https://github.com/KempnerInstitute/KempnerForge/pull/847) | The resume test looked for batches after the loader began reporting global samples. | [8,277 CPU tests passed](https://github.com/SufianTA/regression-runs/actions/runs/53079689447/job/164366222518) |

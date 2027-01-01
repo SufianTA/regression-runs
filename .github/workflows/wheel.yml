@@ -30,6 +30,10 @@ jobs:
           echo "raise ValueError('missing bus B9')" > before/check.py
           echo "print('1 device checked')" > after/check.py
           regression-runs --expect 'missing bus B9' --require-line '1 device checked' before after -- python check.py
+          regression-runs --expect-line 'ValueError: missing bus B9' --expect-exit 1 --require-line '1 device checked' before after -- python check.py
+          rc=0
+          regression-runs --expect-line 'ValueError: missing bus B' before after -- python check.py || rc=$?
+          test "$rc" = 1
           echo "print('skipped')" > after/check.py
           rc=0
           regression-runs --expect 'missing bus B9' --require-line '1 device checked' before after -- python check.py || rc=$?
@@ -56,7 +60,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test -f dist/regression_runs-0.1.0-py3-none-any.whl
-          gh release create v0.1.0 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Regression runs 0.1.0" \
-            --notes "Compare a command across two worktrees. Use --expect for the original failure and --require-line to catch a silently skipped check. Tested with Python 3.10 and 3.14."
+          test -f dist/regression_runs-0.2.0-py3-none-any.whl
+          gh release create v0.2.0 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Regression runs 0.2.0" \
+            --notes "Check the exact baseline diagnostic with --expect-line and its status with --expect-exit. Existing --expect fragment checks still work. Tested with Python 3.10 and 3.14."

@@ -16,9 +16,26 @@ def run(directory, command, timeout):
     return result
 
 
+def matches_lines(output, lines, side):
+    if not lines:
+        return True
+    actual = {line.strip() for line in output.splitlines()}
+    for line in lines:
+        if line.strip() not in actual:
+            print(f"Missing evidence on the {side}: {line!r}", file=sys.stderr)
+            return False
+    return True
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--expect", required=True, help="a literal fragment of the original failure")
+    expected = parser.add_mutually_exclusive_group(required=True)
+    expected.add_argument("--expect", help="a literal fragment of the original failure")
+    expected.add_argument(
+        "--expect-line", action="append", default=[],
+        help="require a complete line on the original run, repeat for multiple lines",
+    )
+    parser.add_argument("--expect-exit", type=int, help="specific positive exit status for the original run")
     parser.add_argument(
         "--require-line", action="append", default=[],
         help="require a complete line on the patched run, repeat to check multiple lines",
@@ -28,10 +45,15 @@ def main(argv=None):
     parser.add_argument("after", type=Path)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
-    if not args.command or not args.expect.strip() or args.timeout <= 0:
-        parser.error("provide a command, a nonblank failure fragment and a positive timeout")
-    if any(not line.strip() or len(line.splitlines()) != 1 for line in args.require_line):
-        parser.error("each required line must be a single nonblank line")
+    if not args.command or args.timeout <= 0:
+        parser.error("provide a command and a positive timeout")
+    if args.expect is not None and not args.expect.strip():
+        parser.error("the expected failure fragment cannot be blank")
+    if args.expect_exit is not None and args.expect_exit <= 0:
+        parser.error("expected failure exit status must be positive")
+    for line in args.expect_line + args.require_line:
+        if not line.strip() or len(line.splitlines()) != 1:
+            parser.error("each required line must be a single nonblank line")
     if not args.before.is_dir() or not args.after.is_dir():
         parser.error("both working directories must exist")
     if args.before.samefile(args.after):
@@ -42,18 +64,19 @@ def main(argv=None):
     except (OSError, subprocess.TimeoutExpired) as exc:
         print(exc, file=sys.stderr)
         return 2
-    if before.returncode <= 0 or args.expect not in before.stdout:
+    if args.expect_exit is not None and before.returncode != args.expect_exit:
+        print(f"Expected baseline exit {args.expect_exit}, got {before.returncode}.", file=sys.stderr)
+        return 1
+    if before.returncode <= 0 or (args.expect is not None and args.expect not in before.stdout):
         print("The baseline did not reproduce the expected failure.", file=sys.stderr)
+        return 1
+    if not matches_lines(before.stdout, args.expect_line, "baseline"):
         return 1
     if after.returncode:
         print("The command still fails on the patch.", file=sys.stderr)
         return 1
-    if args.require_line:
-        actual = {line.strip() for line in after.stdout.splitlines()}
-        for line in args.require_line:
-            if line.strip() not in actual:
-                print(f"Missing evidence on the patch: {line!r}", file=sys.stderr)
-                return 1
+    if not matches_lines(after.stdout, args.require_line, "patch"):
+        return 1
     print("Reproduced on the baseline. Passed on the patch.")
     return 0
 
