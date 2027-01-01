@@ -21,8 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - {"project":"mitx-grading-library","patch":"f129c83fc580ff3705813a86d0bb03d6fe64f166","parent":"7c3eed07c578b90eb890d2a84e626327978420e3","source":"mitxgraders/comparers/comparers.py","expect":"test_angle_tolerance_across_zero","deps":"pytest numpy==1.26.4 scipy==1.15.3 pyparsing==3.2.3 pytest-cov","check":"python -m pytest -q tests/comparers tests/formulagrader/test_formulagrader.py"}
           - {"project":"release-script","patch":"9af1f79f0971d9fb90dec7881614d0250a78f1f7","parent":"57908d58916e44d4116433968b3ce2166db19086","source":"release_notes_cli.py","expect":"No such file or directory","deps":"pytest pytest-mock pytest-asyncio pytest-cov packaging python-dateutil requests sentry-sdk tornado virtualenv ruff","check":"python -m pytest -o addopts= -q release_notes_cli_test.py"}
-          - {"project":"mitx-grading-library","patch":"f129c83fc580ff3705813a86d0bb03d6fe64f166","parent":"7c3eed07c578b90eb890d2a84e626327978420e3","source":"mitxgraders/comparers/comparers.py","expect":"test_angle_tolerance_across_zero","deps":"pytest numpy==1.26.4 scipy==1.15.3 pyparsing==3.2.3","check":"python -m pytest -q tests/comparers tests/formulagrader/test_formulagrader.py"}
     name: ${{ matrix.project }}
     steps:
       - uses: actions/checkout@v4
