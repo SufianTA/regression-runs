@@ -1,0 +1,70 @@
+name: handbook regression
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/book.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/handbook
+          ref: e786053384a8b0a0db7282854893362aa77f9a08
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Check base
+        run: |
+          git merge-base --is-ancestor fd5eedb72d97109d82fbd54658cb858a2fe80ce7 HEAD
+          git diff --check fd5eedb72d97109d82fbd54658cb858a2fe80ce7
+      - name: Check the six references in the issue against the original page
+        run: |
+          git show fd5eedb72d97109d82fbd54658cb858a2fe80ce7:delivering/code-review.md > "$RUNNER_TEMP/original.md"
+          python - "$RUNNER_TEMP/original.md" <<'PY'
+          import re, sys
+          from pathlib import Path
+          old = Path(sys.argv[1]).read_text()
+          page = Path("delivering/code-review.md").read_text()
+          links = dict(re.findall(r"^\* \[(\d+)\] +\[.*?\]\((.*?)\)", old, re.M))
+          for number in ("3", "5", "7", "8", "10", "11"):
+              print(number, links[number])
+              assert links[number] not in page
+          assert not re.search(r"\[\d+\]", page)
+          assert re.findall(r"^# .*", old, re.M) == re.findall(r"^# .*", page, re.M)
+          PY
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.2'
+          bundler-cache: true
+      - name: Build the handbook and inspect the rendered review guide
+        run: |
+          bundle exec jekyll build
+          python - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          from urllib.request import urlopen
+          class Links(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.urls = []
+              def handle_starttag(self, tag, attrs):
+                  if tag == "a":
+                      self.urls.append(dict(attrs).get("href", ""))
+          page = Path("_site/delivering/code-review.html").read_text()
+          links = Links()
+          links.feed(page)
+          assert "before and after the change" in page
+          assert "bookmarklet" not in page
+          for part in ("tbaggery.com", "mitodl/.github", "kevinlondon.com", "thoughtbot/guides", "www.objc.io"):
+              url, = {link for link in links.urls if part in link}
+              print(url)
+              assert url.startswith("https://")
+          url = "https://raw.githubusercontent.com/mitodl/.github/main/.github/pull_request_template.md"
+          template = urlopen(url, timeout=20).read().decode()
+          assert "How can this be tested?" in template
+          print("Verified the fallback template and rendered links.")
+          PY
