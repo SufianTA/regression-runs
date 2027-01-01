@@ -21,8 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {"project":"palimpzest","patch":"3b41dc22a4524cf4c38500dc926817159fc6442d","parent":"807ed301c4d2457ef304647e6095184556bd1e83","source":"src/palimpzest/utils/udfs.py","expect":"100.0","deps":"pandas openpyxl requests pytest","check":"python ../spreadsheet.py"}
-          - {"project":"wacz-exhibitor","patch":"0c45f38509fecd8ece38886932f045d4be6c5bc9","parent":"8b217ca1c04c5c3a4b3a00436150318fc9354cf2","source":"html/embed/index.js","expect":"19700101000000","deps":"","check":"node --test tests/timestamp.test.mjs"}
+          - {"project":"release-script","patch":"9af1f79f0971d9fb90dec7881614d0250a78f1f7","parent":"57908d58916e44d4116433968b3ce2166db19086","source":"release_notes_cli.py","expect":"No such file or directory","deps":"pytest pytest-mock pytest-asyncio pytest-cov packaging python-dateutil requests sentry-sdk tornado virtualenv ruff","check":"python -m pytest -o addopts= -q release_notes_cli_test.py"}
+          - {"project":"mitx-grading-library","patch":"f129c83fc580ff3705813a86d0bb03d6fe64f166","parent":"7c3eed07c578b90eb890d2a84e626327978420e3","source":"mitxgraders/comparers/comparers.py","expect":"test_angle_tolerance_across_zero","deps":"pytest numpy==1.26.4 scipy==1.15.3 pyparsing==3.2.3","check":"python -m pytest -q tests/comparers tests/formulagrader/test_formulagrader.py"}
     name: ${{ matrix.project }}
     steps:
       - uses: actions/checkout@v4
@@ -37,11 +37,15 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.project == 'release-script' && '3.13' || '3.12' }}
       - uses: actions/setup-node@v4
-        if: matrix.project == 'wacz-exhibitor'
+        if: matrix.project == 'wacz-exhibitor' || matrix.project == 'release-script'
         with:
           node-version: "22"
+      - name: Install the release notes formatter
+        if: matrix.project == 'release-script'
+        working-directory: after
+        run: npm install --ignore-scripts --no-audit --no-fund
       - name: Restore the previous implementation alongside the new tests
         env:
           SOURCE: ${{ matrix.source }}
@@ -60,6 +64,12 @@ jobs:
           EXPECT: ${{ matrix.expect }}
           CHECK: ${{ matrix.check }}
         run: python verify.py --expect "$EXPECT" before after -- $CHECK
+      - name: Check release notes CLI style
+        if: matrix.project == 'release-script'
+        working-directory: after
+        run: |
+          ruff check release_notes_cli.py release_notes_cli_test.py
+          ruff format --check --diff release_notes_cli.py release_notes_cli_test.py
       - name: Check formatting and lint on the changed WFDB modules
         if: matrix.project == 'wfdb-python'
         working-directory: after
