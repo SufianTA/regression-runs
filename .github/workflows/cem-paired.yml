@@ -1,0 +1,54 @@
+name: Verify balanced group indexes on simple and imputed samples
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/cem-paired.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/cem
+          ref: ca3d315cc54600b0cb8c3a56440930f2bf741257
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Install R and package dependencies
+        run: |
+          git diff --check HEAD^
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends r-base r-cran-matchit r-cran-combinat r-cran-randomforest r-cran-testthat r-cran-amelia r-cran-knitr r-cran-rmarkdown r-cran-shiny r-cran-rcmdcheck pandoc
+      - name: Check index shape before and after on the same treatment rows
+        run: |
+          git restore --source=HEAD^ -- R/cem.R R/cem.main.R
+          Rscript - <<'RS'
+          for (f in c("reduce.var", "cem", "cem.main", "cem.match", "cem.summary"))
+            source(file.path("R", paste0(f, ".R")))
+          d <- data.frame(tr=c(0,1,0,1), x=c("a","a","b","b"))
+          m <- cem("tr",d)
+          imp <- cem("tr",data=d,datalist=list(d,d))
+          for (v in list(m,imp[[1]],imp[[2]])) {
+            print(v$group.len)
+            stopifnot(is.matrix(v$group.idx), identical(unname(v$group.len),rep(1L,4)))
+          }
+          d$tr <- factor(d$tr,levels=c(0,1,2))
+          with_unused <- cem("tr",d)
+          observed <- cem("tr",droplevels(d))
+          print(with_unused$tab)
+          print(observed$tab)
+          stopifnot(sum(with_unused$matched)==0, sum(observed$matched)==4)
+          RS
+          rc=0
+          Rscript -e 'testthat::test_local(filter="^cem$", reporter="summary", stop_on_failure=TRUE)' > "$RUNNER_TEMP/before" 2>&1 || rc=$?
+          tail -60 "$RUNNER_TEMP/before"
+          test "$rc" = 1
+          grep -F 'balanced treatment groups' "$RUNNER_TEMP/before"
+          git restore R/cem.R R/cem.main.R
+      - name: Run testthat and Linux package checks
+        run: |
+          Rscript -e 'testthat::test_local(reporter="summary", stop_on_failure=TRUE)'
+          Rscript -e 'rcmdcheck::rcmdcheck(args=c("--no-manual","--no-build-vignettes"),build_args=c("--no-manual","--no-build-vignettes"),error_on="error")'
