@@ -1,0 +1,40 @@
+name: Verify LongBench-E alignment and bucket boundaries
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/longbench-e-rows.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/omniserve
+          ref: 436892e81fd41b6fe6d784b7d083c28451fe3455
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Check patch and install dependencies
+        run: |
+          test "$(git rev-parse HEAD^)" = 02b2925aa6fa3b92b06316a1524b7f38922cd9c8
+          git diff --check HEAD^ HEAD
+          python -m pip install numpy jieba fuzzywuzzy rouge
+      - name: Run the new test against the original code
+        run: |
+          git restore --source=HEAD^ -- eval/LongBench/eval.py
+          status=0
+          python -m unittest discover -s eval/LongBench -p test_scorer_e.py -v > "$RUNNER_TEMP/before" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/before"
+          test "$status" = 1
+          grep -F "ValueError not raised" "$RUNNER_TEMP/before"
+          git restore -- eval/LongBench/eval.py
+      - name: Verify the fix
+        run: |
+          python -m unittest discover -s eval/LongBench -p test_scorer_e.py -v
+          python -m pip check
