@@ -1,0 +1,43 @@
+name: Check that Chronos fs read preserves bytes after the CLI revision
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/chronos-file-bytes.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: sethrojas21/chronos
+          ref: ec249067fea46573a45166552c4e8802b2fe6549
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Exercise the CLI with its own workspace fixture and no database
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libsqlite3-dev libpq-dev libboost-dev libfuse3-dev
+          python -m pip install pytest pytest-timeout pytest-asyncio
+          python -m pip install ./packages/chronos-core -Cbuild.tool-args=-j2 -Ccmake.define.CHRONOS_WITH_FILESYSTEM=ON
+          python -c "import chronos_core._native_interval as n; print(n.__file__)"
+          cat >> tests/test_cli.py <<'PY'
+
+          @pytest.mark.parametrize("payload", [b"report", b"null", b"  \n", b"1e400", b"", b"\xff\x00"])
+          def test_exact_file_bytes(workspace_connection, payload):
+              from chronos_core.workspace import ChronosFSStore
+              workspace_connection.filesystem = MagicMock(spec=ChronosFSStore)
+              session = workspace_connection.checkout.return_value.fs
+              session.read_file.return_value = payload
+              result = runner.invoke(app, ["fs", "read", "/report"])
+              session.read_file.assert_called_once_with("/report")
+              assert result.exit_code == 0, result.exception
+              assert result.stdout_bytes == payload
+          PY
+          python -m pytest -v tests/test_cli.py -k 'test_exact_file_bytes or test_native_filesystem_commands'
