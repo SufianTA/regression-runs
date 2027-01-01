@@ -1,0 +1,50 @@
+name: Bag Nabit file collection
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/bag-nabit.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12', '3.13']
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/bag-nabit
+          ref: d7f958856d930ce1d19bb36aa21d897cef8ed1df
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - name: Confirm both file modes fail on the parent
+        env:
+          UV_PYTHON: ${{ matrix.python }}
+        run: |
+          base=92e44451c095fc5617c79418bfed4d4d697a8564
+          test "$(git rev-parse HEAD^)" = "$base"
+          git diff --check "$base"
+          git restore --source="$base" src/nabit/lib/backends/path.py
+          rc=0
+          uv run --frozen pytest -q tests/backends/test_path_backend.py > "$RUNNER_TEMP/before" || rc=$?
+          grep -E '^(FAILED|[0-9]+ failed)' "$RUNNER_TEMP/before"
+          test "$rc" = 1
+          grep -F '2 failed, 3 passed' "$RUNNER_TEMP/before"
+          grep -F '::test_nested_file_output ' "$RUNNER_TEMP/before"
+          grep -F '::test_nested_file_output_hard_link ' "$RUNNER_TEMP/before"
+          git restore src/nabit/lib/backends/path.py
+      - name: Run the project suite on the change
+        if: "!cancelled()"
+        env:
+          UV_PYTHON: ${{ matrix.python }}
+        run: |
+          git restore src/nabit/lib/backends/path.py
+          uv run --frozen pytest -q tests/backends/test_path_backend.py
+          uv run --frozen pytest
