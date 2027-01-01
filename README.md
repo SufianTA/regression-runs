@@ -115,6 +115,8 @@ The links pair each proposed change with a pinned test run. The [combined workfl
 
 | Project | What to look for | Evidence |
 | --- | --- | --- |
+| [WFDB #1143](https://github.com/MIT-LCP/wfdb-python/pull/1143) | Numeric event codes 001 and 002 lost their leading zeros. Test both CSV layouts with and without headers in memory and after a file round trip. | [Four cases, two pandas versions and offline suite](https://github.com/SufianTA/regression-runs/actions/runs/53175239404) |
+| [cem #29](https://github.com/IQSS/cem/pull/29) | Grouping absent categories raised the matched count from two to four. With the fix, only grouping the two categories present in the sample increases the count. | [Grouping controls and R package checks](https://github.com/SufianTA/regression-runs/actions/runs/53175613163) |
 | [PowerMCP #185](https://github.com/Power-Agent/PowerMCP/pull/185) | After raising demand from 500 to 2,000 kW, allow one iteration. The failed snapshot still exposed voltages. With the fix, reads resume after a converged retry. | [OpenDSS server and project tests](https://github.com/SufianTA/regression-runs/actions/runs/53168593989) |
 | [MIMIC #2204](https://github.com/MIT-LCP/mimic-code/issues/2204) | PostgreSQL has 1 and DuckDB has 2. A typo in the shared schema name turned a failing comparison into success with zero tables checked. | [Two empty cases and four controls](https://github.com/SufianTA/regression-runs/actions/runs/53167305385) |
 | [Picard #2146](https://github.com/broadinstitute/picard/pull/2146) | Convert a nested option containing `run=1/part=2.txt`. The old translator replaced both equals signs in the path with spaces. | [Java 17, both parser modes](https://github.com/SufianTA/regression-runs/actions/runs/53160796676) |
