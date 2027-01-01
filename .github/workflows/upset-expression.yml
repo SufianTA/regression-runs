@@ -1,4 +1,4 @@
-name: Check both package trees and compare the individual vignette warnings
+name: Compare only individual diagnostic lines from both package checks
 on:
   push:
     branches: [main]
@@ -44,11 +44,7 @@ jobs:
               if [ "$kind" = parent ]; then test "$rc" = 1; else test "$rc" = 0; fi
               R CMD build --no-build-vignettes --no-manual .
               R CMD check --no-build-vignettes --no-manual --timings UpSetR_*.tar.gz
-              grep ' WARNING UpSetR.Rcheck/00check.log > "$RUNNER_TEMP/$kind-warnings" || true
-            )
-          done
-          diff -u "$RUNNER_TEMP/parent-warnings" "$RUNNER_TEMP/patch-warnings"
- UpSetR.Rcheck/00check.log > "$RUNNER_TEMP/$kind-warnings" || true
+              grep ' WARNING$' UpSetR.Rcheck/00check.log > "$RUNNER_TEMP/$kind-warnings" || true
             )
           done
           diff -u "$RUNNER_TEMP/parent-warnings" "$RUNNER_TEMP/patch-warnings"
