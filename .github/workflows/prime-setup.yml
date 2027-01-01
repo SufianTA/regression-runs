@@ -1,0 +1,81 @@
+name: Check PrimeKG processing dependencies on Ubuntu
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/prime-setup.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  setup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: mims-harvard/PrimeKG
+          ref: 32a3818cf7ff981081c4887c20b2f733ad6ec0a6
+          persist-credentials: false
+      - name: Compare the README install with the processing environment on Ubuntu 22.04
+        run: |
+          set -euo pipefail
+          cat > requirements-processing.txt <<'END'
+          # Python 3.10, datasets/processing_scripts (no notebook or graph rendering extras)
+          beautifulsoup4
+          goatools==1.2.3
+          lxml
+          numpy>=1.21.5,<2
+          pandas==1.4.2
+          END
+          cat > check_processing.py <<'END'
+          """Run from the repository root without downloading any datasets."""
+          from io import StringIO
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+
+          import pandas as pd
+          from bs4 import BeautifulSoup
+          from goatools.anno.genetogo_reader import Gene2GoReader
+          from goatools.obo_parser import GODag
+
+          import hpo_obo_parser
+          import mondo_obo_parser
+
+
+          def main():
+              frame = pd.read_csv(StringIO("x_type,y_type\na,b\na,disease\n"), low_memory=False)
+              assert frame.query('y_type=="disease"|x_type=="disease"').index.tolist() == [1]
+              assert BeautifulSoup("<root><id>42</id></root>", "xml").id.text == "42"
+
+              with TemporaryDirectory() as directory:
+                  path = Path(directory) / "sample.obo"
+                  path.write_text("format-version: 1.2\n\n[Term]\nid: TEST:1\nname: sample\n")
+                  for parser in (hpo_obo_parser, mondo_obo_parser):
+                      term, = parser.OBOReader(str(path))
+                      assert term.item_id == "TEST:1" and term.name == "sample"
+              print("CSV, XML and both OBO readers passed")
+
+
+          if __name__ == "__main__":
+              main()
+          END
+          docker run --rm -i -v "$PWD:/src:ro" -w /src ubuntu:22.04 bash -se <<'END'
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive PIP_DISABLE_PIP_VERSION_CHECK=1
+          apt-get -qq update
+          apt-get -y -qq install --no-install-recommends python3-venv ca-certificates >/dev/null
+          python3 --version
+          python3 -m venv /tmp/check
+          source /tmp/check/bin/activate
+          python -m pip install -q --upgrade pip
+          python -m pip --version
+          grep -F 'scrapy=2.6.1=py310hecd8cb5_0' environment.yml
+          if python -m pip install --dry-run -r updated_requirements.txt > /tmp/before 2>&1; then
+            echo "The original set resolves. Reassess the pip alternative."
+          else
+            tail -10 /tmp/before
+          fi
+          python -m pip install -r requirements-processing.txt
+          python -m pip check
+          PYTHONPATH=datasets/processing_scripts python check_processing.py
+          END
