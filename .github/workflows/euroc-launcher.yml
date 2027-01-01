@@ -1,0 +1,98 @@
+name: Check EuRoC launcher argument forwarding
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/euroc-launcher.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: MIT-SPARK/Kimera-VIO
+          ref: ce8c59b7b273ab5ac29db7e5572e1623760e19c7
+          persist-credentials: false
+          submodules: true
+      - name: Compare the exact argument vectors
+        run: |
+          git switch -c forward-euroc-flags
+          cat > tests/test_euroc_launcher.bash <<'TEST'
+          #!/bin/bash
+          # Exercise the launcher without a dataset, a display or a compiled VIO binary.
+          set -eu
+          root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          mkdir "$tmp/scripts" "$tmp/build"
+          cp "$root/scripts/stereoVIOEuroc.bash" "$tmp/scripts/"
+          cat > "$tmp/build/stereoVIOEuroc" <<'STUB'
+          #!/bin/bash
+          printf '%s\0' "$@" > "$CAPTURE"
+          STUB
+          chmod +x "$tmp/build/stereoVIOEuroc"
+
+          launch() {
+            CAPTURE="$tmp/args" bash "$tmp/scripts/stereoVIOEuroc.bash" -p "my dataset" -log "$@" >/dev/null
+          }
+
+          launch
+          mv "$tmp/args" "$tmp/expected"
+          launch --
+          cmp "$tmp/expected" "$tmp/args"
+
+          flags=(--visualize=false --visualize_frontend_images=false "--output_path=/tmp/my logs" '--vmodule=Pipeline*=2')
+          launch -- "${flags[@]}"
+          printf '%s\0' "${flags[@]}" >> "$tmp/expected"
+          cmp "$tmp/expected" "$tmp/args"
+          TEST
+          export LC_ALL=C
+          rc=0
+          bash tests/test_euroc_launcher.bash 2> "$RUNNER_TEMP/before" || rc=$?
+          cat "$RUNNER_TEMP/before"
+          test "$rc" = 1
+          grep -F 'cmp: EOF on' "$RUNNER_TEMP/before"
+          patch scripts/stereoVIOEuroc.bash <<'PATCH'
+          @@ -37,3 +37,4 @@
+ 
+          -# Parse Options.
+          +# Parse launcher options. Preserve everything after -- for gflags.
+          +extra_flags=()
+           if [ $# -eq 0 ]; then
+          @@ -59,3 +60,4 @@
+                 --)
+          -          shift # The double dash which separates options from parameters
+          +          shift
+          +          extra_flags=("$@")
+                     break
+          @@ -109,3 +111,4 @@
+             --visualize_frontend_images=1 \
+          -  --output_path="$OUTPUT_PATH"
+          +  --output_path="$OUTPUT_PATH" \
+          +  "${extra_flags[@]}"
+ 
+          PATCH
+          test "$(git hash-object scripts/stereoVIOEuroc.bash)" = 47595d8e30a2857c39677cf4afe04f34e9ef237b
+          test "$(git hash-object tests/test_euroc_launcher.bash)" = ef61206db68825fde7fbbc198019e8b966aa6f70
+          bash -n scripts/stereoVIOEuroc.bash
+          bash -n tests/test_euroc_launcher.bash
+          bash tests/test_euroc_launcher.bash
+          git add scripts/stereoVIOEuroc.bash tests/test_euroc_launcher.bash
+          git diff --cached --check
+      - name: Run the pinned pre-commit hook with Python 2 and clang-format 6
+        run: |
+          test "$(git -C dev_tools/linter rev-parse HEAD)" = 3897207461d19a445071e11644a50e72951b8d3e
+          docker build -t euroc-linter - <<'DOCKER'
+          FROM ubuntu:18.04
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python-yaml pylint clang-format-6.0
+          DOCKER
+          docker run --rm --user "$(id -u):$(id -g)" --network none -v "$PWD:/code:ro" -w /code euroc-linter bash -ec '
+            cp -r dev_tools/linter /tmp/linter
+            export LINTER_PATH=/tmp/linter
+            cp /tmp/linter/default/modified_cpplint.py /tmp/linter/cpplint.py
+            cp /tmp/linter/default/pylint.rc /tmp/linter/pylint.rc
+            git diff --cached --name-only
+            python2 /tmp/linter/git_hooks.py'
