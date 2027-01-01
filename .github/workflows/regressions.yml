@@ -21,6 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - {"project":"dataverse-client-python","patch":"aeac7f3c138c2e65dd40a3619d782ceeaf12f0e9","parent":"5cdaadc2c3882d6fe23d3cb7cef5280fe83ba909","source":"dataverse/dataset.py","expect":"DID NOT RAISE","deps":"requests bleach lxml pytest","check":"python -m pytest -q dataverse/test/test_upload_status.py"}
+          - {"project":"wfdb-python","patch":"ea6545f60b568cc2d104d3f6268afc45cd38c75b","parent":"f26cfac28f81ff767bf4ca12dd945c6b1cdae258","source":"src/wfdb/io/segment_split.py","expect":"DID NOT RAISE","deps":"numpy scipy pandas soundfile requests fsspec pytest ruff==0.17.6","check":"env PYTHONPATH=src python -m pytest -q tests/test_segment_split.py"}
           - {"project":"MEM1","patch":"c6bb999b55e230a161b4b4db71c04fef1224111d","parent":"7571dccad9cbabc95ac7f46de4998e48a5472a19","source":"Mem1/inference/eval.py","expect":"ZeroDivisionError: division by zero","deps":"","check":"python -m unittest discover -s tests -p test_eval.py"}
           - {"project":"Optical-Link-Budget","patch":"6e0da8453fbe69b492ba03e69780955b66e756e8","parent":"b7319600d689e2ae35aea0e7ea8848c1cd9d19c9","source":"OLBtools/__init__.py","expect":"not greater than 0","deps":"numpy scipy mpmath","check":"python -m unittest discover -s tests -p test_encircled_ratio.py"}
           - {"project":"data-vault","patch":"d381461afce748e28f77af87dbfe1eaf9fd29d18","parent":"e8d32428549b6ee1864b2d9a4f6f4948805d5768","source":"scripts/data_gov/diff/diff.py","expect":"missing 1 required positional argument: 'log_level'","deps":"click tqdm","check":"python -m unittest discover -s tests -p test_diff.py"}
@@ -57,3 +59,9 @@ jobs:
           EXPECT: ${{ matrix.expect }}
           CHECK: ${{ matrix.check }}
         run: python verify.py --expect "$EXPECT" before after -- $CHECK
+      - name: Check formatting and lint on the changed WFDB modules
+        if: matrix.project == 'wfdb-python'
+        working-directory: after
+        run: |
+          ruff check src/wfdb/io/segment_split.py tests/test_segment_split.py
+          ruff format --check --diff src/wfdb/io/segment_split.py tests/test_segment_split.py
