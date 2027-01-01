@@ -1,4 +1,4 @@
-name: Read back GenX time series after changing output format
+name: Check active file precedence in GenX readback
 on:
   push:
     branches: [main]
@@ -18,40 +18,61 @@ jobs:
           persist-credentials: false
       - name: Write and read annual sums in the same directory
         run: |
-          docker run --rm -i -v "$PWD/src/write_outputs:/writers:ro" -e JULIA_PKG_PRECOMPILE_AUTO=0 julia:1.11-bookworm julia --startup-file=no --compiled-modules=no - <<'JULIA'
+          docker run --rm -i -v "$PWD/src/write_outputs:/writers:ro" -v "$PWD/test/writing_outputs:/tests:ro" -e JULIA_PKG_PRECOMPILE_AUTO=0 julia:1.11-bookworm julia --startup-file=no --compiled-modules=no - <<'JULIA'
           using Pkg, Test
           @show VERSION
           Pkg.activate(; temp=true)
           Pkg.add([PackageSpec(name="CSV", version="0.10"), PackageSpec(name="DataFrames", version="1"), PackageSpec(name="DuckDB", version="1")])
+          module Original
           using DataFrames
           import CSV, DuckDB
           include("/writers/output_sinks.jl")
           include("/writers/timeseries_output.jl")
-          function record(value)
-              TimeSeriesOutput("power", DataFrame(Resource=["A"]), fill(value, 1, 1); annual=[value])
           end
-          function trial(first_format, next_format)
+          module GenX
+          using DataFrames
+          import CSV, DuckDB
+          source = read("/writers/output_sinks.jl", String)
+          old = "unique([\".csv\", \".\" * sink.timeseries_format])"
+          new = "unique([\".\" * sink.timeseries_format, \".csv\"])"
+          @assert length(findall(old, source)) == 1
+          include_string(@__MODULE__, replace(source, old => new))
+          include("/writers/dftranspose.jl")
+          include("/writers/timeseries_output.jl")
+          end
+          using DataFrames
+          function trial(m, fmt)
               mktempdir() do dir
                   setup = Dict("WriteOutputs" => "annual")
-                  with_output_sink(FileSink(first_format)) do
-                      write_timeseries(dir, setup, record(10.0))
-                      @test only(read_table(dir, "power").AnnualSum) == 10.0
+                  record(x) = m.TimeSeriesOutput("power", DataFrame(Resource=["A"]), fill(x, 1, 1); annual=[x])
+                  m.with_output_sink(m.FileSink("csv")) do
+                      m.write_timeseries(dir, setup, record(10.0))
                   end
-                  with_output_sink(FileSink(next_format)) do
-                      write_timeseries(dir, setup, record(20.0))
-                      write_table(dir, "capacity", DataFrame(EndCap=[7.0]))
-                      @test only(read_table(dir, "capacity").EndCap) == 7.0
-                      @test only(read_table_file(joinpath(dir, "power." * next_format)).AnnualSum) == 20.0
-                      selected = basename(table_file(current_output_sink(), dir, "power"))
-                      actual = only(read_table(dir, "power").AnnualSum)
-                      @show first_format next_format selected actual
+                  m.with_output_sink(m.FileSink(fmt)) do
+                      if fmt == "parquet"
+                          m.write_long_table(m.current_output_sink(), dir, "power", DataFrame(AnnualSum=[20.0]))
+                      else
+                          m.write_timeseries(dir, setup, record(20.0))
+                      end
+                      m.write_table(dir, "capacity", DataFrame(EndCap=[7.0]))
+                      @test only(m.read_table(dir, "capacity").EndCap) == 7.0
+                      @test only(m.read_table_file(joinpath(dir, "power." * fmt)).AnnualSum) == 20.0
+                      actual = only(m.read_table(dir, "power").AnnualSum)
+                      @show m fmt actual
                       return actual
                   end
               end
           end
-          @testset "GenX active file format at 077bc5ca" begin
-              @test trial("csv", "csv.gz") == 10.0 # stale
-              @test trial("csv.gz", "csv") == 20.0
-              @test trial("csv.gz", "csv.gz") == 20.0
+          @testset "Same name left by previous CSV run" begin
+              for fmt in ("csv.gz", "parquet")
+                  @test trial(Original, fmt) == 10.0
+                  @test trial(GenX, fmt) == 20.0
+              end
+              @test trial(GenX, "csv") == 20.0
           end
+          # Run the first four upstream writer test sets without loading a solver.
+          tests = read("/tests/test_timeseries_output.jl", String)
+          subset = first(split(tests, "@testset \"typed_columns\" begin"))
+          @assert length(findall("@testset", subset)) == 4
+          include_string(Main, replace(subset, "using GenX" => "using Main.GenX") * "\nend\n")
           JULIA
