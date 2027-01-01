@@ -1,0 +1,157 @@
+name: Check snapshot access after a failed OpenDSS solve
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/snapshot-access.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  snapshot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 17
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Power-Agent/PowerMCP
+          ref: bbf42aa4813f69b6b037c442e5a14ce1f84f26b0
+          persist-credentials: false
+      - name: Compare installed servers and run the project checks
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          source "$RUNNER_TEMP/venv/bin/activate"
+          cat > "$RUNNER_TEMP/check.py" <<'PY'
+          """Exercise the same compiled feeder before and after a failed snapshot."""
+          import asyncio
+          import json
+          import os
+          import sys
+          import tempfile
+          from pathlib import Path
+
+          from mcp import ClientSession, StdioServerParameters
+          from mcp.client.stdio import stdio_client
+
+
+          async def main():
+              with tempfile.TemporaryDirectory() as folder:
+                  master, line = (Path(folder) / n for n in ("Master.dss", "line.dss"))
+                  master.write_text("Clear\nNew Circuit.feeder bus1=source basekv=12.47 pu=1.0\n"
+                                    "Redirect line.dss\nNew Load.demand bus1=sink kV=12.47 kW=500 kvar=100\n"
+                                    "Set voltagebases=[12.47]\nCalcVoltageBases\n")
+                  def edit(r):
+                      line.write_text(f"New Line.feeder bus1=source bus2=sink phases=3 r1={r} x1=0.1 r0={r} x0=0.1 c1=0 c0=0 length=1 units=km\n")
+                  edit(5)
+                  params = StdioServerParameters(command=sys.executable, args=["-m","powermcp","run","opendss"],
+                                                 env={**os.environ, "POWERIO_MCP_ALLOWED_ROOTS": folder})
+                  async with stdio_client(params) as (r,w), ClientSession(r,w) as session:
+                      await session.initialize()
+                      names = {t.name for t in (await session.list_tools()).tools}
+                      assert "compile_opendss_file" in names
+                      async def call(name, **opts):
+                          result = await session.call_tool(name, opts)
+                          return json.loads(result.content[0].text)
+
+                      assert (await call("compile_opendss_file", dss_file=str(master)))["success"]
+                      for limit in [15, 1, 15]:
+                          reply = await call("solve_snapshot", max_iterations=limit)
+                          print(limit, reply, flush=True)
+                          status = reply["payload"]
+                          volts = await call("get_voltage_mag_ln_nodes_records")
+                          print("voltage query", volts["success"], flush=True)
+                          assert status["converged"] == (limit != 1)
+                          expected = limit != 1 or sys.argv[1] == "before"
+                          assert status["solution_available"] is expected
+                          assert volts["success"] is expected
+                          if not expected:
+                              assert "solve_snapshot" in volts["error"]
+
+          asyncio.run(main())
+          PY
+          cat > "$RUNNER_TEMP/fix.diff" <<'DIFF'
+          --- a/OpenDSS/README.md
+          +++ b/OpenDSS/README.md
+          @@ -104,9 +104,9 @@
+ 
+           | Tool | Purpose |
+           |------|---------|
+          -| **solve_snapshot** | Snapshot power-flow solve (requires compiled circuit); optional `control_mode`, `max_iterations`, `max_control_iter`; sets `solution_available`; `payload` includes solve status. |
+          +| **solve_snapshot** | Snapshot power-flow solve (requires compiled circuit); optional `control_mode`, `max_iterations`, `max_control_iter`; returns the solve status even on non-convergence. Only a converged snapshot sets `solution_available` to true. |
+ 
+          -### Results (after **solve_snapshot**)
+          +### Results (after a converged **solve_snapshot**)
+ 
+           | Tool | Purpose |
+           |------|---------|
+          --- a/OpenDSS/opendss_tools/simulation.py
+          +++ b/OpenDSS/opendss_tools/simulation.py
+          @@ -25,8 +25,8 @@
+                       max_control_iter=max_control_iter,
+                   )
+                   status = dss_tools.simulation.snapshot_solve_status()
+          -        state.solution_available = True
+          -        return _ok({**status, "solution_available": True})
+          +        state.solution_available = status.get("converged") is True
+          +        return _ok({**status, "solution_available": state.solution_available})
+               except Exception as e:
+                   state.solution_available = False
+                   return _err(str(e))
+          --- a/OpenDSS/utils/responses.py
+          +++ b/OpenDSS/utils/responses.py
+          @@ -40,7 +40,7 @@
+ 
+ 
+           def _require_solution() -> Optional[Dict[str, Any]]:
+          -    """Return an error response if no snapshot solve has completed since compile/clear."""
+          +    """Return an error response if no snapshot solve has converged since compile/clear."""
+               if not state.solution_available:
+          -        return _err("No snapshot solution; call solve_opendss_snapshot first.")
+          +        return _err("No converged snapshot solution; call solve_snapshot first.")
+               return None
+          --- a/tests/test_opendss_startup.py
+          +++ b/tests/test_opendss_startup.py
+          @@ -372,3 +372,26 @@
+               assert configuration.state.solution_available is False
+               assert configuration.state.last_compiled_dss_file is None
+ 
+          +
+          +def test_nonconverged_snapshot_invalidates_previous_results(monkeypatch, tmp_path):
+          +    config, _, _, master = _load_configuration(
+          +        monkeypatch, tmp_path, num_buses=2, num_elements=3
+          +    )
+          +    simulation = importlib.import_module("opendss_tools.simulation")
+          +    results = importlib.import_module("opendss_tools.results")
+          +    tools = config.dss_tools
+          +    tools.simulation.solve_snapshot = lambda **kwargs: None
+          +    tools.results._voltage_mag_ln_nodes_records = [{"bus": "sink"}]
+          +    assert config.compile_opendss_file(str(master))["success"]
+          +
+          +    for converged in (True, False, True):
+          +        status = {"converged": converged, "control_iterations": 1}
+          +        tools.simulation.snapshot_solve_status = lambda: status
+          +        response = simulation.solve_snapshot()
+          +        assert response["success"]
+          +        assert response["payload"] == {**status, "solution_available": converged}
+          +        assert config.state.circuit_loaded
+          +        voltage = results.get_voltage_mag_ln_nodes_records()
+          +        assert voltage["success"] is converged
+          +        if not converged:
+          +            assert "solve_snapshot" in voltage["error"]
+          DIFF
+          git apply --check "$RUNNER_TEMP/fix.diff"
+          git apply --include=tests/test_opendss_startup.py "$RUNNER_TEMP/fix.diff"
+          pip install -q ".[opendss,pscad,surge]" pytest
+          pip list | grep -iE 'py.dss|powermcp|^mcp '
+          if python -m pytest -q tests/test_opendss_startup.py -k nonconverged > "$RUNNER_TEMP/red.log" 2>&1; then
+            echo "The baseline unexpectedly passed"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/red.log"
+          grep -F '1 failed' "$RUNNER_TEMP/red.log"
+          grep -F 'solution_available' "$RUNNER_TEMP/red.log"
+          python "$RUNNER_TEMP/check.py" before
+          git apply --exclude=tests/test_opendss_startup.py "$RUNNER_TEMP/fix.diff"
+          pip install -q --no-deps --force-reinstall .
+          python "$RUNNER_TEMP/check.py" after
+          python -m pytest tests/ PowerFactory/tests HOPE/tests PSCAD/tests PLEXOSDB/tests surge/test_integration.py -q -rs
