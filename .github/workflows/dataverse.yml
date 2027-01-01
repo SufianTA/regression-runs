@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: SufianTA/dataverse-client-javascript
-          ref: e025518c43a056ce06ff3cb29b22ff0b6bf4e3dc
+          ref: 08bf57c9ea52916cfaf14bb98044591a5c473ae3
           fetch-depth: 12
           persist-credentials: false
       - uses: actions/setup-node@v6
@@ -46,9 +46,21 @@ jobs:
           assert.equal(typeof current.getTotalDownloadCount.execute, 'function')
           console.log('getTotalDownloadCount.execute is absent on develop and callable on the patch')
           JS
+      - name: Check parent Jest teardown in single-process mode
+        if: matrix.suite == 'unit' && !cancelled()
+        run: |
+          cd ../baseline
+          status=0
+          npm run test:unit -- --runInBand > "$RUNNER_TEMP/parent.log" 2>&1 || status=$?
+          grep -E '^(ReferenceError|Tests:|Test Suites:|FAIL )' "$RUNNER_TEMP/parent.log"
+          echo "Parent in-band exit status $status"
+          if [ "$status" != 0 ]; then
+            grep -F 'environment has been torn down. From test/unit/files/DirectUploadClient.test.ts' "$RUNNER_TEMP/parent.log"
+            grep -E 'Tests: +[0-9]+ passed, [0-9]+ total' "$RUNNER_TEMP/parent.log"
+          fi
       - name: Unit suite
         if: matrix.suite == 'unit' && !cancelled()
-        run: npm run test:unit -- --runInBand
+        run: npm run test:unit -- --maxWorkers=2
       - name: Typecheck and lint
         if: matrix.suite == 'unit' && !cancelled()
         run: |
