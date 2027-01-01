@@ -1,0 +1,148 @@
+name: Preserve shared catalog entries during schema updates
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/shared-catalog.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: mims-harvard/OptimusKG
+          ref: 75638fd6a223fb2ecfa9e54517f58750f2a23e93
+          persist-credentials: false
+      - name: Compare the catalog command before and after on synthetic tables
+        env:
+          KEDRO_DISABLE_TELEMETRY: '1'
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user uv
+          export PATH="$HOME/.local/bin:$PATH"
+          uv sync --all-groups --frozen
+          mkdir -p tests
+          cat > tests/test_sync_catalog.py <<'PYTEST'
+          """Regression checks for schema updates in a shared catalog file."""
+
+          from pathlib import Path
+
+          import polars as pl
+          import yaml
+
+          from cli.commands.schema import sync_catalog_command
+          from optimuskg.utils import calculate_checksum
+
+
+          def test_selected_schema_keeps_siblings_and_options(tmp_path: Path) -> None:
+              """Updating one entry must leave the shared template and its other user alone."""
+              layer = tmp_path / "bronze"
+              layer.mkdir()
+              path = layer / "example.yml"
+              data = tmp_path / "example.parquet"
+              pl.DataFrame({"value": ["a"]}).write_parquet(data)
+              path.write_text(
+                  f"""_defaults: &defaults
+            type: custom.ParquetDataset
+            filepath: {data.as_posix()}
+            load_args:
+              low_memory: true
+              schema: {{old: pl.String}}
+          first:
+            <<: *defaults
+            save_args: {{compression: zstd}}
+          second:
+            <<: *defaults
+          """
+              )
+              before = yaml.safe_load(path.read_text())
+
+              sync_catalog_command(catalog_dir=tmp_path, dataset="first")
+
+              after = yaml.safe_load(path.read_text())
+              assert after.keys() == before.keys()
+              assert after["_defaults"] == before["_defaults"]
+              assert after["second"] == before["second"]
+              assert after["first"] == {
+                  **before["first"],
+                  "load_args": {"low_memory": True, "schema": {"value": "pl.String"}},
+              }
+
+
+          def test_second_schema_keeps_first_checksum(tmp_path: Path) -> None:
+              """A later write must include earlier schema and checksum edits."""
+              layer = tmp_path / "silver"
+              layer.mkdir()
+              path = layer / "pair.yaml"
+              entries = {}
+              for name in ("left", "right"):
+                  data = tmp_path / f"{name}.parquet"
+                  pl.DataFrame({name: [1]}).write_parquet(data)
+                  entries[name] = {
+                      "type": "optimuskg.datasets.polars.ParquetDataset",
+                      "filepath": str(data),
+                      "metadata": {"checksum": f"old-{name}"},
+                  }
+              path.write_text(yaml.safe_dump(entries))
+
+              sync_catalog_command(catalog_dir=tmp_path)
+
+              after = yaml.safe_load(path.read_text())
+              assert after.keys() == entries.keys()
+              for name, entry in after.items():
+                  assert entry["load_args"]["schema"] == {name: "pl.Int64"}
+                  assert entry["metadata"]["checksum"] == calculate_checksum(
+                      Path(entry["filepath"])
+                  )
+          PYTEST
+          check() { uv run --frozen --with pytest python -m pytest -q tests/test_sync_catalog.py; }
+          if check > /tmp/old 2>&1; then exit 1; fi
+          cat /tmp/old
+          grep '2 failed' /tmp/old
+          grep -F 'assert after.keys()' /tmp/old
+          git apply --whitespace=error - <<'PATCH'
+          --- a/cli/commands/schema.py
+          +++ b/cli/commands/schema.py
+          @@ -185,16 +185,16 @@
+                   return "updated", "Would update schema (dry-run)"
+           
+          -    new_config: dict[str, Any] = {
+          -        ds_name: {
+          -            "type": "optimuskg.datasets.polars.ParquetDataset",
+          -            "filepath": filepath,
+          -            "load_args": {"schema": new_schema},
+          -        }
+          +    # Earlier entries in the same file may already have new checksums.
+          +    catalog = _load_yaml(yaml_path)
+          +    if not catalog or ds_name not in catalog:
+          +        return "error", f"Dataset no longer in catalog: {ds_name}"
+          +
+          +    # YAML aliases can share both the entry and its load arguments.
+          +    entry = catalog[ds_name]
+          +    catalog[ds_name] = {
+          +        **entry,
+          +        "load_args": {**entry.get("load_args", {}), "schema": new_schema},
+               }
+          -
+          -    if "metadata" in ds_config:
+          -        new_config[ds_name]["metadata"] = ds_config["metadata"]
+          -
+          -    _write_yaml(new_config, yaml_path)
+          +    _write_yaml(catalog, yaml_path)
+               return "updated", None
+           
+          PATCH
+          sed -i 's/^version = "0.74.3"$/version = "0.74.4"/' pyproject.toml uv.lock
+          git diff --check
+          uv lock --check
+          check
+          make lint
+          uv run ruff check tests/test_sync_catalog.py
+          uv run ruff format --check tests/test_sync_catalog.py
+          make ty
+          make interrogate > /tmp/docs
+          tail -5 /tmp/docs
+      - uses: crate-ci/typos@cf5f1c29a8ac336af8568821ec41919923b05a83
