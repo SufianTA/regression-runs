@@ -1,0 +1,62 @@
+name: Regression runs wheel
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/wheel.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  installed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    strategy:
+      matrix:
+        python: ["3.10","3.14"]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest -v test_verify
+      - name: Run the installed CLI from outside the checkout
+        run: |
+          python -m pip wheel --no-deps . -w dist
+          python -m pip install --no-deps --no-index dist/*.whl
+          cd "$RUNNER_TEMP"
+          mkdir before after
+          echo "raise ValueError('missing bus B9')" > before/check.py
+          echo "print('1 device checked')" > after/check.py
+          regression-runs --expect 'missing bus B9' --require-line '1 device checked' before after -- python check.py
+          echo "print('skipped')" > after/check.py
+          rc=0
+          regression-runs --expect 'missing bus B9' --require-line '1 device checked' before after -- python check.py || rc=$?
+          test "$rc" = 1
+      - uses: actions/upload-artifact@v4
+        if: matrix.python == '3.14'
+        with:
+          name: wheel
+          path: dist/*.whl
+          if-no-files-found: error
+  release:
+    needs: installed
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    if: github.repository == 'SufianTA/regression-runs' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel
+          path: dist
+      - name: Release only the tested wheel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -f dist/regression_runs-0.1.0-py3-none-any.whl
+          gh release create v0.1.0 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Regression runs 0.1.0" \
+            --notes "Compare a command across two worktrees. Use --expect for the original failure and --require-line to catch a silently skipped check. Tested with Python 3.10 and 3.14."

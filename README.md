@@ -1,28 +1,65 @@
 # Regression runs
 
-A passing test tells you very little if it also passed before the fix. This runner executes the same command in two working directories. It checks the failure message on the old version, then checks the exit code on the patched version.
+A test that passes on both sides of a patch can hide a bug. Run the same command in two worktrees and check three things.
 
-## Try a local change
+1. The original exits with an error that contains the expected message.
+2. The patch exits successfully.
+3. If you specify `--require-line`, the patched output also contains each complete line you asked for. This catches checks that exit zero after skipping the work.
 
-From a project with a committed fix and a regression test, put a copy of the new test into the old tree. For example, with this repository next to the project:
+## Try it
+
+Install from this checkout with `python -m pip install .`. The CLI has no runtime dependencies beyond Python 3.10 or later. You can also use `python verify.py` without installing.
+
+```sh
+mkdir -p before after
+echo "raise ValueError('missing bus B9')" > before/check.py
+echo "print('1 device checked')" > after/check.py
+regression-runs --expect 'missing bus B9' --require-line '1 device checked' \
+   before after -- python check.py
+```
+
+Change the second script to print `11 devices checked` or only `skipped`. Both commands still exit successfully on the patched side. The runner now fails because the required line is absent.
+
+## Check a real patch
+
+If the current commit contains both the fix and the regression test, copy the test into the parent checkout first. Install the project’s test dependencies once and make sure each checkout imports its own source.
 
 ```sh
 git worktree add --detach ../before HEAD^
+mkdir -p ../before/tests
 cp tests/test_diff.py ../before/tests/test_diff.py
-python ../regression-runs/verify.py --expect 'missing 1 required positional argument' \
-   ../before . -- python -m unittest discover -s tests -p test_diff.py
+regression-runs --expect 'missing 1 required positional argument' --require-line OK \
+    ../before . -- python -m unittest discover -s tests -p test_diff.py
 ```
 
-Use a clean working directory for the patched version. If the old tree has no tests directory, create it first. The runner leaves both directories in place. It uses only the Python standard library. Each command inherits your environment and has a 120-second timeout by default. Only run projects you trust.
+The command inherits your environment and runs directly without a shell. Only run code you trust. Each invocation gets 120 seconds by default. Set `--timeout` to change that limit. The runner leaves both directories in place.
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | The baseline failed with the requested text and the patch passed. |
-| 1 | The failure was absent, had another cause, or the patch still failed. |
-| 2 | Bad input, execution error or timeout. |
+| 0 | The original failure and the patched result both matched. |
+| 1 | The baseline failed for a different reason, the bug did not reproduce, or the patch did not meet the requested checks. |
+| 2 | Invalid input, execution error or timeout. |
 
 ## Public examples
 
-[Run logs](../../actions/workflows/regressions.yml) include both outputs. The workflow checks out each pinned patch and restores only the changed implementation files from its parent in the baseline copy. Both copies run the same tests, with the same dependencies. These are focused checks. They do not exercise every part of the upstream projects.
+The links pair each proposed change with a pinned test run. The [combined workflow](https://github.com/SufianTA/regression-runs/actions/runs/53081139038) restores the original implementation alongside the new tests. These are focused checks. The upstream projects run their own CI.
 
-To test the runner itself, use `python -m unittest test_verify`.
+| Project | What to look for | Evidence |
+| --- | --- | --- |
+| [pandapower #3468](https://github.com/e2nIEE/pandapower/pull/3468) | The IEEE 14- and 118-bus imports lost all 15 shunts. Both patched models converge with the full inventories. | [15 devices checked](https://github.com/SufianTA/regression-runs/actions/runs/53081139038/job/164370906993) |
+| [HEMCO #387](https://github.com/geoschem/HEMCO/pull/387) | At 3.7°W a 60-minute offset selected UTC−1. An explicit units setting selects UTC+1. | [10 clock cases](https://github.com/SufianTA/regression-runs/actions/runs/53081711369/job/164372758611) |
+| [MITx grading #377](https://github.com/mitodl/mitx-grading-library/pull/377) | A submission of −0.005° fell outside a 0.01° tolerance around zero. | [48 tests](https://github.com/SufianTA/regression-runs/actions/runs/53081139038/job/164370906911) |
+| [WFDB #1135](https://github.com/MIT-LCP/wfdb-python/pull/1135) | A 64-bit counter reset looked like a forward tick. | [98 tests](https://github.com/SufianTA/regression-runs/actions/runs/53081139038/job/164370906910) |
+| [Optical Link Budget #3](https://github.com/MIT-STARLab/Optical-Link-Budget/pull/3) | A small receiver collected a fraction of 2 × 10⁻¹⁸ that rounded to zero in the original calculation. | [2 tests](https://github.com/SufianTA/regression-runs/actions/runs/53081139038/job/164370906886) |
+| [Dataverse #55](https://github.com/IQSS/dataverse-client-python/pull/55) | An HTTP 413 upload rejection looked successful after a metadata refresh. | [7 tests](https://github.com/SufianTA/regression-runs/actions/runs/53081139038/job/164370906789) |
+| [Palimpzest #306](https://github.com/mitdbg/palimpzest/pull/306) | An Excel row with a decimal price changed an integer join key from `100` to `100.0`. | [Workbook test](https://github.com/SufianTA/regression-runs/actions/runs/53081139038/job/164370906838) |
+| [MEM1 #19](https://github.com/MIT-MI/MEM1/pull/19) | An evaluation with zero exact matches crashed before it finished reporting. | [3 tests](https://github.com/SufianTA/regression-runs/actions/runs/53081139038/job/164370906897) |
+| [Data Vault #3](https://github.com/harvard-lil/data-vault/pull/3) | An unused argument stopped the JSONL diff command before it opened either file. | [2 tests](https://github.com/SufianTA/regression-runs/actions/runs/53081139038/job/164370906768) |
+| [WACZ Exhibitor #66](https://github.com/harvard-lil/wacz-exhibitor/pull/66) | The archive player ignored timestamp zero in messages and accepted partial numbers. | [2 tests](https://github.com/SufianTA/regression-runs/actions/runs/53081139038/job/164370907001) |
+| [Perma #3947](https://github.com/harvard-lil/perma/pull/3947) | A fixed header could cover the status of a pending or failed capture. | [DOM and template checks](https://github.com/SufianTA/regression-runs/actions/runs/53081139038/job/164370906891) |
+| [MIT release script #531](https://github.com/mitodl/release-script/pull/531) | A local checkout can now preview release notes without publishing a release. | [3 tests](https://github.com/SufianTA/regression-runs/actions/runs/53081139038/job/164370907020) |
+| [Kempner handbook #485](https://github.com/KempnerInstitute/kempner-computing-handbook/pull/485) | A broken storage link now leads to the working data and transfer chapters. | [Book build and link check](https://github.com/SufianTA/regression-runs/actions/runs/53079845650/job/164366728645) |
+
+The [grid audit](check_conversion.py) also compares solved reactive power with the reading expected at the actual bus voltage. The [HEMCO fixture](check_timezones.F90) supplies synthetic inputs to the standalone clock. It does not run a coupled atmospheric model.
+
+Run the CLI’s own tests with `python -m unittest test_verify`.

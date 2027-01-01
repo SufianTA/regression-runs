@@ -2,7 +2,7 @@ name: Regression runs
 on:
   push:
     branches: [main]
-    paths: [verify.py, test_verify.py, spreadsheet.py, check_conversion.py, perma_markup.py, .github/workflows/regressions.yml]
+    paths: [regression_runs.py, verify.py, test_verify.py, spreadsheet.py, check_conversion.py, perma_markup.py, .github/workflows/regressions.yml]
   workflow_dispatch:
 permissions:
   contents: read
