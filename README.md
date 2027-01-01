@@ -3,15 +3,15 @@
 A test that passes on both sides of a patch can hide a bug. Run the same command in two worktrees and check three things.
 
 1. The original fails with the specified message and, optionally, the expected exit status.
-2. The patch exits successfully.
+2. The patch runs only after the original failure is confirmed and must exit successfully.
 3. If you specify `--require-line`, the patched output also contains each complete line you asked for. This catches checks that exit zero after skipping the work.
 
 ## Try it
 
-The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.2.0) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
+The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.3.0) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
 
 ```sh
-python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.2.0/regression_runs-0.2.0-py3-none-any.whl
+python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.3.0/regression_runs-0.3.0-py3-none-any.whl
 ```
 
 Try the following in an empty directory.
@@ -35,7 +35,18 @@ regression-runs --expect-line 'ValueError: missing bus B9' --expect-exit 1 \
     --require-line '1 device checked' before after -- python check.py
 ```
 
-Use either `--expect` for a substring or `--expect-line` for a full line. Repeat `--expect-line` to require several lines in any order. Both line checks ignore surrounding whitespace and preserve case. Status alone cannot identify a failure, so `--expect-exit` always needs a message check.
+Use either `--expect` for a substring or `--expect-line` for a full line. Repeat `--expect-line` to require several lines in any order. All line checks ignore surrounding whitespace and preserve case. Status alone cannot identify a failure, so `--expect-exit` always needs a message check.
+
+## Catch partial runs
+
+Some programs print a success line after skipping one case. Add `--reject-line` to catch that diagnostic even if the exit status is zero and the expected success line is present.
+
+```sh
+regression-runs --expect 'missing bus B9' --require-line '1 device checked' \
+    --reject-line 'SKIPPED: bus B9' before after -- python check.py
+```
+
+The rejection only applies to the patched run. Repeat the option to check for several diagnostics. A line cannot be both required and rejected.
 
 ## Check a real patch
 

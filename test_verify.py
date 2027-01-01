@@ -103,3 +103,40 @@ class VerifyTest(unittest.TestCase):
             with self.subTest(opts=opts), self.assertRaises(SystemExit) as err:
                 self.check_pair("raise ValueError('err')", "pass", *opts, default=False)
             self.assertEqual(err.exception.code, 2)
+
+    def test_invalid_baseline_never_runs_the_patch(self):
+        for old, flags in [
+            ("print('wrong value')", []),
+            ("raise ValueError('unrelated')", []),
+            ("raise ValueError('wrong value')", ["--expect-exit", "2"]),
+            ("raise ValueError('wrong value')", ["--expect-line", "wrong value"]),
+        ]:
+            with self.subTest(old=old, flags=flags), TemporaryDirectory() as tmp:
+                marker = Path(tmp) / "started"
+                new = f"from pathlib import Path; Path({str(marker)!r}).touch()"
+                if "--expect-line" not in flags:
+                    flags = ["--expect", "wrong value", *flags]
+                self.assertEqual(self.check_pair(old, new, *flags, default=False), 1)
+                self.assertFalse(marker.exists())
+
+    def test_reject_diagnostic_even_if_patch_exits_zero(self):
+        old = "print('wrong value'); raise SystemExit(1)"
+        for line, expected in [(" SKIPPED ", 1), ("wrong value", 1), ("not SKIPPED", 0), ("ok", 0)]:
+            with self.subTest(line=line):
+                result = self.check_pair(
+                    old, f"print('OK'); print({line!r})",
+                    "--require-line", "OK", "--reject-line", "wrong value", "--reject-line", "SKIPPED",
+                )
+                self.assertEqual(result, expected)
+
+    def test_reject_line_without_required_output(self):
+        old = "raise ValueError('wrong value')"
+        self.assertEqual(self.check_pair(old, "pass", "--reject-line", "skipped"), 0)
+        self.assertEqual(self.check_pair(old, "print('skipped')", "--reject-line", "skipped"), 1)
+
+    def test_invalid_patch_conditions(self):
+        for flags in [["--reject-line", " "], ["--reject-line", "a\nb"],
+                      ["--reject-line", " skipped ", "--require-line", "skipped"]]:
+            with self.subTest(flags=flags), self.assertRaises(SystemExit) as err:
+                self.check_pair("raise ValueError('wrong value')", "pass", *flags)
+            self.assertEqual(err.exception.code, 2)
