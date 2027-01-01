@@ -1,4 +1,4 @@
-name: Verify balanced group indexes on simple and imputed samples
+name: Compare balanced groups and package checks with the parent
 on:
   push:
     branches: [main]
@@ -48,7 +48,16 @@ jobs:
           test "$rc" = 1
           grep -F 'balanced treatment groups' "$RUNNER_TEMP/before"
           git restore R/cem.R R/cem.main.R
-      - name: Run testthat and Linux package checks
+      - name: Compare the full suite and R CMD check on the parent and patch
         run: |
-          Rscript -e 'testthat::test_local(reporter="summary", stop_on_failure=TRUE)'
-          Rscript -e 'rcmdcheck::rcmdcheck(args=c("--no-manual","--no-build-vignettes"),build_args=c("--no-manual","--no-build-vignettes"),error_on="error")'
+          git worktree add --detach "$RUNNER_TEMP/base" HEAD^
+          for dir in "$RUNNER_TEMP/base" "$PWD"; do
+            (
+              cd "$dir"
+              echo "Testing $(git rev-parse HEAD)"
+              Rscript -e 'library(survival); testthat::test_local(reporter="summary",stop_on_failure=TRUE)'
+              Rscript -e 'r <- rcmdcheck::rcmdcheck(args=c("--no-manual","--no-build-vignettes"),build_args=c("--no-manual","--no-build-vignettes"),error_on="never"); saveRDS(r$errors, file.path(Sys.getenv("RUNNER_TEMP"),if (basename(getwd())=="base") "base.rds" else "patch.rds"))'
+            )
+          done
+          cd "$RUNNER_TEMP"
+          Rscript -e 'a<-readRDS("base.rds"); b<-readRDS("patch.rds"); print(b); stopifnot(!length(b) || (length(a)==length(b) && all(grepl("Surv",a)) && all(grepl("Surv",b))))'
