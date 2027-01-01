@@ -1,0 +1,31 @@
+name: Handbook navigation
+on:
+  push:
+    paths:
+      - .github/workflows/handbook.yml
+      - check_storage.py
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  handbook:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: SufianTA/kempner-computing-handbook
+          ref: 51120ce28418a622d97a46b6722ef7c35e16b326
+          path: handbook
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+          enable-cache: false
+      - run: make build
+        working-directory: handbook
+      - run: python3 check_storage.py
