@@ -1,0 +1,59 @@
+name: mitxpro regression
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/xpro.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/mitxpro
+          ref: 2fb86a817087f17694eaaf4d12f5a2115f940513
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Check base
+        run: |
+          git merge-base --is-ancestor 84caae3141e71631ad67677ec597800cb242fdba HEAD
+          git diff --check 84caae3141e71631ad67677ec597800cb242fdba
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.24.0
+      - run: node .yarn/releases/yarn-3.8.3.cjs install --immutable > "$RUNNER_TEMP/yarn.log" || { tail -16 "$RUNNER_TEMP/yarn.log"; exit 1; }
+      - name: Reproduce missing dates with the original component
+        env:
+          NODE_ENV: development
+        run: |
+          git restore --source=84caae3141e71631ad67677ec597800cb242fdba static/js/containers/pages/DashboardPage.js static/js/flow/ecommerceTypes.js
+          rc=0
+          npm test -- static/js/containers/pages/DashboardPage_test.js 'renders only available enrollment dates' > "$RUNNER_TEMP/old" 2>&1 || rc=$?
+          tail -44 "$RUNNER_TEMP/old"
+          test "$rc" = 1
+          grep -Fi 'Invalid date' "$RUNNER_TEMP/old"
+      - name: Check all dashboard tests
+        if: "!cancelled()"
+        env:
+          NODE_ENV: development
+        run: |
+          git restore static/js/containers/pages/DashboardPage.js static/js/flow/ecommerceTypes.js
+          npm test -- static/js/containers/pages/DashboardPage_test.js
+      - name: Check formatting
+        if: "!cancelled()"
+        run: |
+          node_modules/.bin/prettier --write static/js/containers/pages/DashboardPage{,_test}.js static/js/flow/ecommerceTypes.js
+          git diff --exit-code -- static/js
+      - name: Lint and check Flow types
+        if: "!cancelled()"
+        run: |
+          npm run lint-check
+          npm run flow
+      - name: JavaScript suite
+        if: "!cancelled()"
+        env:
+          NODE_ENV: development
+        run: npm test > "$RUNNER_TEMP/tests" 2>&1 && tail -8 "$RUNNER_TEMP/tests" || { tail -36 "$RUNNER_TEMP/tests"; exit 1; }
