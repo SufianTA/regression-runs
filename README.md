@@ -102,6 +102,8 @@ The links pair each proposed change with a pinned test run. The [combined workfl
 
 | Project | What to look for | Evidence |
 | --- | --- | --- |
+| [Drake #25510](https://github.com/RobotLocomotion/drake/pull/25510) | Publish a frame to a missing directory. OpenCV returned a closed writer and the simulation continued silently. The first publish now raises a descriptive error. | [Before and after, eight video tests](https://github.com/SufianTA/regression-runs/actions/runs/53153857448) |
+| [OptimusKG #222](https://github.com/mims-harvard/OptimusKG/pull/222) | Sync one or both Parquet datasets in the same YAML file. The original writer discarded sibling entries. Both regression tests check what survives on disk. | [Catalog tests and type comparison](https://github.com/SufianTA/regression-runs/actions/runs/53153668330) |
 | [TxGNN #32](https://github.com/mims-harvard/TxGNN/pull/32) | Check seeded row order and membership when splitting a table on pandas 1.5.3 and 2.2.3. The old code failed on five paths after DataFrame.append was removed. | [Two-version comparison](https://github.com/SufianTA/regression-runs/actions/runs/53149322540) |
 | [PrimeKG #29](https://github.com/mims-harvard/PrimeKG/pull/29) | Resolve dependencies on Ubuntu 22.04. Check the CSV query, XML support and two local readers without downloading a dataset. | [Processing environment](https://github.com/SufianTA/regression-runs/actions/runs/53148741866) |
 | [Kimera #21](https://github.com/MIT-SPARK/Kimera/pull/21) | Identify the branch containing the ROS 2 VIO package and compare launch files with the ROS 1 example. | [Manifest and link checks](https://github.com/SufianTA/regression-runs/actions/runs/53148741858) |
