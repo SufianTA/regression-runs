@@ -1,0 +1,73 @@
+name: Compare Dataverse change counts for absent and empty fields
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/field-counts.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  counts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: IQSS/dataverse
+          ref: ef877f1e1d1e94409b46885e52385774e37ea170
+          persist-credentials: false
+      - name: Count only nonblank entries in both directions
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          test "$(git rev-parse HEAD)" = ef877f1e1d1e94409b46885e52385774e37ea170
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/test/java/edu/harvard/iq/dataverse/DatasetVersionDifferenceTest.java')
+          s = p.read_text()
+          for version in ('original', 'new'):
+              add = f'{version}Version.getDatasetFields().add({version}Field);'
+              assert s.count(add) == 1
+              s = s.replace(add, f'if ({version}Field != null) ' + add)
+          pos = s.index('    @Test\n    public void testNumberOfChangedValues')
+          p.write_text(s[:pos] + '''
+              @Test
+              public void testAddingRepeatedFieldWithBlank() {
+                  DatasetFieldType text = initFieldType(1L, "text", DatasetFieldType.FieldType.TEXT, null);
+                  assertChanges(initField(text), initField(text, "Ada", ""), 1, 0, 0);
+                  assertChanges(null, initField(text, "Ada", ""), 1, 0, 0);
+              }
+
+              @Test
+              public void testDeletingRepeatedFieldWithBlank() {
+                  DatasetFieldType text = initFieldType(1L, "text", DatasetFieldType.FieldType.TEXT, null);
+                  assertChanges(initField(text, "Ada", ""), initField(text), 0, 1, 0);
+                  assertChanges(initField(text, "Ada", ""), null, 0, 1, 0);
+              }
+
+          ''' + s[pos:])
+          PY
+          run_tests() {
+            mvn -B -ntp -f modules/dataverse-parent -Dtarget.java.version=21 -P all-unit-tests \
+              -DskipIntegrationTests -Dtest=DatasetVersionDifferenceTest -Dsurefire.failIfNoSpecifiedTests=false \
+              -pl edu.harvard.iq:dataverse -am test
+          }
+          rc=0
+          run_tests > "$RUNNER_TEMP/counts" 2>&1 || rc=$?
+          tail -60 "$RUNNER_TEMP/counts"
+          test "$rc" = 1
+          grep -F 'expected: <[1, 0, 0]> but was: <[2, 0, 0]>' "$RUNNER_TEMP/counts"
+          grep -F 'expected: <[0, 1, 0]> but was: <[0, 2, 0]>' "$RUNNER_TEMP/counts"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/main/java/edu/harvard/iq/dataverse/DatasetVersionDifference.java')
+          s = p.read_text()
+          for condition, name, args in [('deleted', 'dsfo', 'count, 0, 0'), ('added', 'dsfn', '0, count, 0')]:
+              start = s.index(f'                if ({name}.getDatasetFieldType().isPrimitive()', s.index(f'if ({condition} && !{name}.isEmpty())'))
+              end = s.index('                addToSummary(', start)
+              s = s[:start] + f'                int count = getComparableValues({name}).size();\n                updateBlockSummary({name}, {args});\n' + s[end:]
+          p.write_text(s)
+          PY
+          git diff --check
+          run_tests 2>&1 | tail -35
