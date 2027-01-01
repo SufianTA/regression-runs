@@ -40,11 +40,23 @@ jobs:
           grep -F '::test_nested_file_output ' "$RUNNER_TEMP/before"
           grep -F '::test_nested_file_output_hard_link ' "$RUNNER_TEMP/before"
           git restore src/nabit/lib/backends/path.py
-      - name: Run the project suite on the change
-        if: "!cancelled()"
+      - name: Compare full suite failures and errors by test ID
         env:
           UV_PYTHON: ${{ matrix.python }}
         run: |
-          git restore src/nabit/lib/backends/path.py
+          run_suite() {
+            local rc=0
+            uv run --frozen pytest -q --tb=no > "$RUNNER_TEMP/$1.log" 2>&1 || rc=$?
+            if [ "$rc" -gt 1 ]; then tail -20 "$RUNNER_TEMP/$1.log"; exit "$rc"; fi
+            echo "$1 exit $rc"
+            tail -1 "$RUNNER_TEMP/$1.log"
+            awk '/^(FAILED|ERROR) tests\// {print $1, $2}' "$RUNNER_TEMP/$1.log" | sort | tee "$RUNNER_TEMP/$1.ids"
+            if [ "$rc" = 1 ]; then test -s "$RUNNER_TEMP/$1.ids"; fi
+          }
+          git restore --source=HEAD^ tests/backends/test_path_backend.py src/nabit/lib/backends/path.py
+          run_suite base
+          git restore tests/backends/test_path_backend.py src/nabit/lib/backends/path.py
+          git diff --exit-code
           uv run --frozen pytest -q tests/backends/test_path_backend.py
-          uv run --frozen pytest
+          run_suite branch
+          diff -u "$RUNNER_TEMP/base.ids" "$RUNNER_TEMP/branch.ids"
