@@ -1,0 +1,41 @@
+name: Reconcile system and evaluation tokens for two subtasks
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/subtask-usage.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/Kramabench
+          ref: aa38656800066b8738f5ec477d057003d42acf2e
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Check patch and install dependencies
+        run: |
+          test "$(git rev-parse HEAD^)" = 2038d17c6a04423bc4957bfbb87d53d7693a33e8
+          git diff --check HEAD^ HEAD
+          python -m pip install pytest ruff typeguard nltk rouge-score openai==1.72.0 untruncate-json ollama
+      - name: Run the new test against the original code
+        run: |
+          git restore --source=HEAD^ -- benchmark/evaluator.py
+          status=0
+          python -m pytest -q -o addopts= tests/test_subtask_usage.py > "$RUNNER_TEMP/before" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/before"
+          test "$status" = 1
+          grep -F "assert 30 == 20" "$RUNNER_TEMP/before"
+          git restore -- benchmark/evaluator.py
+      - name: Verify the fix
+        run: |
+          python -m pytest -q -o addopts= tests/test_subtask_usage.py
+          python -m ruff check tests/test_subtask_usage.py
+          python -m compileall -q benchmark
