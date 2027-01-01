@@ -86,6 +86,8 @@ The links pair each proposed change with a pinned test run. The [combined workfl
 
 | Project | What to look for | Evidence |
 | --- | --- | --- |
+| [llm-awq #360](https://github.com/mit-han-lab/llm-awq/pull/360) | Replace a child called 1 in a sequence registered in the order 1, 0. Check the intended layer and its untouched sibling. | [CPU test on PyTorch 2.3.0](https://github.com/SufianTA/regression-runs/actions/runs/53114639866) |
+| [Hail #16108](https://github.com/hail-is/hail/pull/16108) | Rounding .9999995 at midnight carries into the next day and preserves the UTC offset. | [Leap day and New Year on two Python versions](https://github.com/SufianTA/regression-runs/actions/runs/53114781252) |
 | [PhysioNet #2958](https://github.com/MIT-LCP/physionet-build/pull/2958) | On January 1, a fixture put the first record one day in the future. The date-only run reproduces HTTP 400 and checks the start and end dates. | [Docker suite](https://github.com/SufianTA/regression-runs/actions/runs/53109949475) |
 | [xv6 #635](https://github.com/mit-pdos/xv6-riscv/pull/635) | When the child exits early, the runner now saves the output immediately. A final success line and a delayed response still pass. | [Pipe tests and QEMU](https://github.com/SufianTA/regression-runs/actions/runs/53110831594) |
 | [Voyages #207](https://github.com/IQSS/voyages/pull/207) | The CSV checker now shows both IDs when 17 differs from 23 and handles an unpaired row. | [Synthetic CSV checks](https://github.com/SufianTA/regression-runs/actions/runs/53110075018) |
