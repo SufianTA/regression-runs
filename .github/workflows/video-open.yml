@@ -21,8 +21,11 @@ jobs:
           set -euo pipefail
           python3.12 -m venv "$RUNNER_TEMP/env"
           source "$RUNNER_TEMP/env/bin/activate"
-          pip install -q drake opencv-python-headless pillow black
-          pip list | grep -E 'drake |opencv|black '
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libegl1 libegl-mesa0 libgl1-mesa-dri libopengl0
+          export LIBGL_ALWAYS_SOFTWARE=1
+          pip install -q drake==1.60.0 opencv-python-headless==5.1.0.95 pillow ruff==0.17.6
+          pip list | grep -E 'drake |opencv|ruff '
           export TEST_UNDECLARED_OUTPUTS_DIR="$RUNNER_TEMP/rendered"
           mkdir -p "$TEST_UNDECLARED_OUTPUTS_DIR"
           cat > "$RUNNER_TEMP/check.py" <<'CHECK'
@@ -96,4 +99,5 @@ jobs:
           git diff --check
           python "$RUNNER_TEMP/check.py" TestVideoWriter.test_cv2_open_failure
           python "$RUNNER_TEMP/check.py"
-          black --check --line-length 79 bindings/pydrake/visualization/{_video.py,test/video_test.py}
+          ruff check bindings/pydrake/visualization/{_video.py,test/video_test.py}
+          ruff format --diff bindings/pydrake/visualization/{_video.py,test/video_test.py}
