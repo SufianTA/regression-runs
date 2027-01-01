@@ -1,0 +1,61 @@
+name: Compare a fresh FasterPFH with a reused extractor
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/pfh-reuse.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  same_input:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: MIT-SPARK/KISS-Matcher
+          ref: 8b58b118e00c7a5a22448741f8d956d638a44ae2
+          persist-credentials: false
+      - name: Test two clouds with one worker and no random input
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libtbb-dev libeigen3-dev
+          cd cpp/kiss_matcher/core
+          cat > "$RUNNER_TEMP/reuse.cpp" <<'CPP'
+          #include <tbb/global_control.h>
+          #include <kiss_matcher/FasterPFH.hpp>
+          using kiss_matcher::FasterPFH;
+          using Cloud = std::vector<Eigen::Vector3f>;
+          size_t run(FasterPFH& extractor, const Cloud& input) {
+            Cloud output;
+            std::vector<Eigen::VectorXf> descriptors;
+            extractor.setInputCloud(input);
+            extractor.ComputeFeature(output, descriptors);
+            return descriptors.size();
+          }
+          int main() {
+            tbb::global_control serial(tbb::global_control::max_allowed_parallelism, 1);
+            const Cloud dense{{0,0,1},{0.4f,0,1},{0,0.4f,1}};
+            const Cloud sparse{{0,0,1},{0.8f,0,1},{0,0.8f,1}};
+            FasterPFH fresh(1,1,1), reused(1,1,1);
+            auto first = run(fresh, sparse);
+            auto warm = run(reused, dense);
+            auto second = run(reused, sparse);
+            auto again = run(reused, dense);
+            std::cout << "fresh " << first << " dense " << warm
+                      << " reused " << second << " dense again " << again << std::endl;
+            if (first != 0 || warm != 3 || again != 3) return 2;
+            return second == first ? 0 : 1;
+          }
+          CPP
+          compare_clouds() {
+            g++ -O1 -std=c++17 -I. -I/usr/include/eigen3 "$RUNNER_TEMP/reuse.cpp" kiss_matcher/FasterPFH.cpp -ltbb -o "$RUNNER_TEMP/reuse"
+            "$RUNNER_TEMP/reuse"
+          }
+          rc=0
+          compare_clouds || rc=$?
+          test "$rc" = 1
+          sed -i 's/is_valid_\.resize(num_points_, false)/is_valid_.assign(num_points_, false)/' kiss_matcher/FasterPFH.cpp
+          git diff
+          compare_clouds
