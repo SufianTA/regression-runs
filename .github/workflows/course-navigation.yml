@@ -1,0 +1,102 @@
+name: Check semester navigation on both MIT course schedules
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/course-navigation.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: MIT-MI/how2ai-course
+          ref: d077f6d0cd3d99ea37592b78f141255326f1f412
+          persist-credentials: false
+      - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
+        with:
+          ruby-version: '2.7'
+          bundler: '2.1.4'
+      - name: Build both terms and check links against the published homepages
+        run: |
+          bundle config set --local build.nokogiri --use-system-libraries
+          bundle install --jobs 4 --retry 2
+          mkdir -p _tests
+          cat > _tests/navigation.rb <<'RUBY'
+          # Run after bundle exec jekyll build --baseurl /how2ai-course
+          require 'nokogiri'
+          require 'uri'
+
+          def navigation(path)
+            header = Nokogiri::HTML(File.read(path)).at_css('header.site-header')
+            header.css('a.page-link').map do |link|
+              uri = URI(link['href'])
+              [link.text.strip, uri.host == 'mit-mi.github.io' ? uri.path : uri.to_s]
+            end
+          end
+
+          %w[spring2025 fall2026].each do |term|
+            expected = navigation("_site/#{term}/index.html")
+            %w[schedule projects].each do |section|
+              path = "_site/#{term}/#{section}/index.html"
+              abort "Navigation differs from #{term} home on #{section}" unless navigation(path) == expected
+            end
+          end
+          puts 'Both schedules and both project pages match their term homepages'
+          RUBY
+          bundle exec jekyll build --baseurl /how2ai-course
+          rc=0
+          bundle exec ruby _tests/navigation.rb > before.txt 2>&1 || rc=$?
+          cat before.txt
+          test "$rc" = 1
+          grep -F 'Navigation differs from spring2025 home on schedule' before.txt
+      - name: Check the rebuilt site after selecting navigation by semester
+        run: |
+          git apply - <<'PATCH'
+          --- a/_includes/header.html
+          +++ b/_includes/header.html
+          @@ -1,9 +1,21 @@
+          +{% assign parts = page.url | split: '/' %}
+          +{% assign term = parts[1] %}
+          +{% if term == 'spring2025' %}
+          +  {% assign course_name = 'MAS.S60 How2AI' %}
+          +  {% assign syllabus = 'https://docs.google.com/document/d/1NrTLSBYnpXethpa0vrtKGr86XhGzNoLP4lUU0UaACTg/edit?usp=sharing' %}
+          +{% else %}
+          +  {% assign term = 'fall2026' %}
+          +  {% assign course_name = site.name %}
+          +  {% assign syllabus = 'https://docs.google.com/document/d/1H1vs32fhWaxEuP6-nA2GP-a1aFuEmjOXNMcer2UyKpM/edit?usp=sharing' %}
+          +{% endif %}
+          +{% assign home = '/' | append: term | append: '/' | relative_url %}
+          +
+           <header class="site-header">
+ 
+             <div class="wrapper">
+ 
+               <span class="site-title">
+          -      <a class="page-link" href="{{ site.baseurl | prepend: site.url }}/fall2026/">{{ site.name }}</a>
+          +      <a class="page-link" href="{{ home }}">{{ course_name }}</a>
+               </span>
+ 
+               <nav class="site-nav">
+          @@ -19,10 +31,10 @@
+                   </label>
+ 
+                 <div class="trigger">
+          -        <a class="page-link" href="/how2ai-course/fall2026/">home</a>
+          -        <a class="page-link" href="/how2ai-course/fall2026/schedule/">schedule</a>
+          -        <a class="page-link" target="_blank" rel="noopener noreferrer" href="https://docs.google.com/document/d/1H1vs32fhWaxEuP6-nA2GP-a1aFuEmjOXNMcer2UyKpM/edit?usp=sharing">syllabus</a>
+          -        <a class="page-link" href="/how2ai-course/fall2026/projects/">projects</a>
+          +        <a class="page-link" href="{{ home }}">home</a>
+          +        <a class="page-link" href="{{ home }}schedule/">schedule</a>
+          +        <a class="page-link" target="_blank" rel="noopener noreferrer" href="{{ syllabus }}">syllabus</a>
+          +        <a class="page-link" href="{{ home }}projects/">projects</a>
+                 </div>
+               </nav>
+ 
+          PATCH
+          git diff --check
+          bundle exec jekyll build --baseurl /how2ai-course
+          bundle exec ruby _tests/navigation.rb
