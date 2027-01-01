@@ -1,0 +1,40 @@
+name: Test the MNC compatibility helper from two installed wheels
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/mitgcm-mnc-exports.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/MITgcm
+          ref: 1f7a0c61a46854e086c46308bbbfd516f2b8fcce
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install each wheel and test the public imports outside the checkout
+        run: |
+          git diff --check HEAD^
+          path=utils/python/MITgcmutils
+          mkdir -p "$RUNNER_TEMP/parent"
+          git archive HEAD^ "$path" | tar -x -C "$RUNNER_TEMP/parent"
+          python -m pip install numpy matplotlib
+          cd "$RUNNER_TEMP"
+          python -m pip install --no-deps "./parent/$path"
+          rc=0
+          python -m unittest discover -s "$GITHUB_WORKSPACE/$path/tests" -v > original.log 2>&1 || rc=$?
+          cat original.log
+          test "$rc" = 1
+          grep -F "has no attribute 'restore_MNC_keys'" original.log
+          python -m pip install --force-reinstall --no-deps "$GITHUB_WORKSPACE/$path"
+          python -m unittest discover -s "$GITHUB_WORKSPACE/$path/tests" -v
+          python -c 'from MITgcmutils import *; assert restore_MNC_keys({"xC": [1]}) == {"XC": [1]}'
+          python -m compileall -q "$GITHUB_WORKSPACE/$path/MITgcmutils"
