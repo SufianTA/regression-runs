@@ -1,0 +1,58 @@
+name: smartnoise-sdk regression
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/mwemfull.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/smartnoise-sdk
+          ref: b848bc66f25c4405cf6addcb6394d5656737610a
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Check base
+        run: |
+          git merge-base --is-ancestor 8ab6d139453a6b38fa444e5ca69ecb798f2ca244 HEAD
+          git diff --check 8ab6d139453a6b38fa444e5ca69ecb798f2ca244
+      - name: Install the SQL and synth projects with the upstream bootstrap
+        uses: ./.github/actions/setup-python-uv
+        with:
+          python-version: "3.12"
+          editable-projects: |
+            sql
+            synth
+          requirements-files: |
+            synth/tests/requirements.txt
+          package-specs: |
+            flake8
+      - name: Compare the QUAIL test failures with the unmodified parent environment
+        working-directory: synth
+        run: |
+          python -c 'import scipy; print("SciPy", scipy.__version__)'
+          run_quail() {
+            rc=0
+            python -m pytest -q tests/test_quail.py > "$RUNNER_TEMP/$1" 2>&1 || rc=$?
+            tail -7 "$RUNNER_TEMP/$1"
+            test "$rc" -eq 1
+            grep -F 'FAILED tests/test_quail.py' "$RUNNER_TEMP/$1" | grep -F "unexpected keyword argument 'iprint'" > "$RUNNER_TEMP/$1.errors"
+            test "$(wc -l < "$RUNNER_TEMP/$1.errors")" = 2
+          }
+          git restore --source=8ab6d139453a6b38fa444e5ca69ecb798f2ca244 snsynth/mwem.py tests/test_mwem.py
+          run_quail parent
+          git restore snsynth/mwem.py tests/test_mwem.py
+          run_quail patch
+          diff -u "$RUNNER_TEMP/parent.errors" "$RUNNER_TEMP/patch.errors"
+      - name: Run all synth tests with the older SciPy optimizer signature
+        if: "!cancelled()"
+        working-directory: synth
+        run: |
+          git restore snsynth/mwem.py tests/test_mwem.py
+          uv pip install --system 'scipy==1.17.1'
+          python -m pytest -q tests > "$RUNNER_TEMP/tests" 2>&1 && tail -15 "$RUNNER_TEMP/tests" || { tail -32 "$RUNNER_TEMP/tests"; exit 1; }
