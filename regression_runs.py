@@ -39,6 +39,10 @@ def main(argv=None):
         "--expect-line", action="append", default=[],
         help="require a complete line on the original run, repeat for multiple lines",
     )
+    parser.add_argument(
+        "--reject-before-line", action="append", default=[],
+        help="stop before running the patch if the baseline prints this complete line",
+    )
     parser.add_argument("--expect-exit", type=int, help="specific positive exit status for the original run")
     parser.add_argument(
         "--require-line", action="append", default=[],
@@ -59,9 +63,11 @@ def main(argv=None):
         parser.error("the expected failure fragment cannot be blank")
     if args.expect_exit is not None and args.expect_exit <= 0:
         parser.error("expected failure exit status must be positive")
-    for line in args.expect_line + args.require_line + args.reject_line:
+    for line in args.expect_line + args.reject_before_line + args.require_line + args.reject_line:
         if not line.strip() or len(line.splitlines()) != 1:
-            parser.error("each required line must be a single nonblank line")
+            parser.error("each output condition must be a single nonblank line")
+    if set(map(str.strip, args.expect_line)).intersection(map(str.strip, args.reject_before_line)):
+        parser.error("a baseline line cannot be both expected and rejected")
     if set(map(str.strip, args.require_line)).intersection(map(str.strip, args.reject_line)):
         parser.error("a patch line cannot be both required and rejected")
     if not args.before.is_dir() or not args.after.is_dir():
@@ -79,7 +85,7 @@ def main(argv=None):
     if before.returncode <= 0 or (args.expect is not None and args.expect not in before.stdout):
         print("The baseline did not reproduce the expected failure.", file=sys.stderr)
         return 1
-    if not matches_lines(before.stdout, args.expect_line, "baseline"):
+    if not matches_lines(before.stdout, args.expect_line, "baseline", args.reject_before_line):
         return 1
     try:
         after = run(args.after, args.command, args.timeout)

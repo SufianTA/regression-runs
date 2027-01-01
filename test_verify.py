@@ -140,3 +140,33 @@ class VerifyTest(unittest.TestCase):
             with self.subTest(flags=flags), self.assertRaises(SystemExit) as err:
                 self.check_pair("raise ValueError('wrong value')", "pass", *flags)
             self.assertEqual(err.exception.code, 2)
+
+    def test_reject_contaminated_baseline_before_patch(self):
+        with TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "ran"
+            result = self.check_pair(
+                "print('  fixture unavailable  '); raise ValueError('wrong value')",
+                f"from pathlib import Path; Path({str(marker)!r}).touch()",
+                "--expect-exit", "1", "--reject-before-line", "other error",
+                "--reject-before-line", "fixture unavailable",
+            )
+            self.assertEqual(result, 1)
+            self.assertFalse(marker.exists())
+
+    def test_before_rejection_is_exact_and_scoped(self):
+        result = self.check_pair(
+            "print('error 10'); print('wrong value'); raise SystemExit(1)",
+            "print('error 1')",
+            "--expect-line", "wrong value", "--reject-before-line", "error 1",
+            "--require-line", "error 1", default=False,
+        )
+        self.assertEqual(result, 0)
+
+    def test_invalid_baseline_rejections(self):
+        for line in [" ", "two\nlines", " wrong value "]:
+            with self.subTest(line=line), self.assertRaises(SystemExit) as err:
+                self.check_pair(
+                    "pass", "pass", "--expect-line", "wrong value",
+                    "--reject-before-line", line, default=False,
+                )
+            self.assertEqual(err.exception.code, 2)
