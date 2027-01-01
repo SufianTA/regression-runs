@@ -1,4 +1,4 @@
-name: Compare R CMD check warnings and test results in separate trees
+name: Check both package trees and compare the individual vignette warnings
 on:
   push:
     branches: [main]
@@ -24,11 +24,13 @@ jobs:
       - name: Run the same test script and package checks on each revision
         run: |
           git diff --check HEAD^
-          git worktree add --detach "$RUNNER_TEMP/parent" HEAD^
+          mkdir "$RUNNER_TEMP/parent"
+          git archive HEAD^ | tar -x -C "$RUNNER_TEMP/parent"
+          git log --oneline -2
           for kind in parent patch; do
             (
               if [ "$kind" = parent ]; then cd "$RUNNER_TEMP/parent"; fi
-              echo "$kind $(git rev-parse HEAD)"
+              echo "$kind"
               sudo R CMD INSTALL .
               Rscript - <<'RS'
               library(UpSetR)
@@ -42,7 +44,11 @@ jobs:
               if [ "$kind" = parent ]; then test "$rc" = 1; else test "$rc" = 0; fi
               R CMD build --no-build-vignettes --no-manual .
               R CMD check --no-build-vignettes --no-manual --timings UpSetR_*.tar.gz
-              grep 'WARNING' UpSetR.Rcheck/00check.log > "$RUNNER_TEMP/$kind-warnings" || true
+              grep ' WARNING UpSetR.Rcheck/00check.log > "$RUNNER_TEMP/$kind-warnings" || true
+            )
+          done
+          diff -u "$RUNNER_TEMP/parent-warnings" "$RUNNER_TEMP/patch-warnings"
+ UpSetR.Rcheck/00check.log > "$RUNNER_TEMP/$kind-warnings" || true
             )
           done
           diff -u "$RUNNER_TEMP/parent-warnings" "$RUNNER_TEMP/patch-warnings"
