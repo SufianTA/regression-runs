@@ -1,0 +1,40 @@
+name: Check training masks in a mixed-width batch
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/mask-padding.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/semantic-segmentation-pytorch
+          ref: 4c1fa8250203f9f8364f3d4c2c2a3adbf1de9abc
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Check patch and install dependencies
+        run: |
+          test "$(git rev-parse HEAD^)" = 8f27c9b97d2ca7c6e05333d5766d144bf7d8c31b
+          git diff --check HEAD^ HEAD
+          python -m pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
+      - name: Run the new test against the original code
+        run: |
+          git restore --source=HEAD^ -- mit_semseg/dataset.py
+          status=0
+          python -m unittest discover -v -s tests -p test_dataset.py > "$RUNNER_TEMP/before" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/before"
+          test "$status" = 1
+          grep -F "AssertionError: Lists differ" "$RUNNER_TEMP/before"
+          git restore -- mit_semseg/dataset.py
+      - name: Verify the fix
+        run: |
+          python -m unittest discover -v -s tests -p test_dataset.py
+          python -m compileall -q mit_semseg
