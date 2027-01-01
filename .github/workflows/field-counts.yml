@@ -63,7 +63,7 @@ jobs:
           from pathlib import Path
           p = Path('src/main/java/edu/harvard/iq/dataverse/DatasetVersionDifference.java')
           s = p.read_text()
-          for condition, name, args in [('deleted', 'dsfo', 'count, 0, 0'), ('added', 'dsfn', '0, count, 0')]:
+          for condition, name, args in [('deleted', 'dsfo', '0, count, 0'), ('added', 'dsfn', 'count, 0, 0')]:
               start = s.index(f'                if ({name}.getDatasetFieldType().isPrimitive()', s.index(f'if ({condition} && !{name}.isEmpty())'))
               end = s.index('                addToSummary(', start)
               s = s[:start] + f'                int count = getComparableValues({name}).size();\n                updateBlockSummary({name}, {args});\n' + s[end:]
