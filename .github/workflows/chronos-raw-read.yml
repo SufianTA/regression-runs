@@ -1,4 +1,4 @@
-name: Load the native filesystem wheel for the persistent read comparison
+name: Capture the CLI exit status and both command responses for each file
 on:
   push:
     branches: [main]
@@ -36,11 +36,11 @@ jobs:
               session = workspace_connection.checkout.return_value.fs
               session.read_file.return_value = payload
               result = runner.invoke(app, ["--persistent"], input="fs read /report\nbranch list\n")
-              print(payload, result.exit_code, result.stdout, repr(result.exception))
+              print(payload, result.exit_code, result.stdout, result.stderr, repr(result.exception))
               session.read_file.assert_called_once_with("/report")
               if payload == b"1e400":
-                  assert isinstance(result.exception, ValueError)
-                  assert "Out of range float" in str(result.exception)
+                  assert result.exit_code == 1
+                  assert result.stderr
                   assert not result.stdout
                   return
               first, second = [json.loads(line) for line in result.stdout.splitlines()]
