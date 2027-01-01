@@ -32,7 +32,7 @@ def matches_lines(output, lines, side, rejected=()):
     return True
 
 
-def check_reports(directory, cases, side, diagnostic=None):
+def check_reports(directory, cases, side, diagnostic=None, *, per_case=None):
     """Read each JUnit file once, even when several tests share a report."""
     reports = {}
     for filename, classname, name in cases:
@@ -50,7 +50,8 @@ def check_reports(directory, cases, side, diagnostic=None):
                 if key in selected:
                     selected[key].append(node)
         for (classname, name), matches in selected.items():
-            if not check_case(matches, classname, name, side, diagnostic):
+            message = (per_case or {}).get((filename, classname, name), diagnostic)
+            if not check_case(matches, classname, name, side, message):
                 return False
     return True
 
@@ -112,6 +113,11 @@ def main(argv=None):
     )
     parser.add_argument("--junit-failure", metavar="TEXT",
                         help="require this text in every selected baseline case's failure message or body")
+    parser.add_argument(
+        "--junit-case-failure", action="append", default=[], nargs=4,
+        metavar=("FILE", "CLASS", "NAME", "TEXT"),
+        help="select a JUnit case and require its own baseline failure text, repeat per case",
+    )
     parser.add_argument("--timeout", default=120, type=int, help="seconds per run")
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
@@ -134,7 +140,18 @@ def main(argv=None):
         parser.error("both working directories must exist")
     if args.before.samefile(args.after):
         parser.error("use two distinct directories")
+    per_case = {}
+    for filename, classname, name, message in args.junit_case_failure:
+        key = (Path(filename), classname, name)
+        if not message.strip():
+            parser.error("--junit-case-failure requires nonblank failure text")
+        if key in per_case:
+            parser.error(f"duplicate failure condition for {classname}::{name} in {filename}")
+        per_case[key] = message
+        args.junit_case.append((filename, classname, name))
     if args.junit_failure is not None:
+        if per_case:
+            parser.error("choose either --junit-failure or --junit-case-failure")
         if not args.junit_case or not args.junit_failure.strip():
             parser.error("--junit-failure requires --junit-case and nonblank failure text")
     for filename, classname, name in args.junit_case:
@@ -167,7 +184,7 @@ def main(argv=None):
         return 1
     if not matches_lines(before.stdout, args.expect_line, "baseline", args.reject_before_line):
         return 1
-    if not check_reports(args.before, args.junit_case, "baseline", args.junit_failure):
+    if not check_reports(args.before, args.junit_case, "baseline", args.junit_failure, per_case=per_case):
         return 1
     for filename, _, _ in args.junit_case:
         target = args.after / filename

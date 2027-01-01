@@ -8,10 +8,10 @@ A test that passes on both sides of a patch can hide a bug. Run the same command
 
 ## Try it
 
-The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.7.0) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
+The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.8.0) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
 
 ```sh
-python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.7.0/regression_runs-0.7.0-py3-none-any.whl
+python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.8.0/regression_runs-0.8.0-py3-none-any.whl
 ```
 
 Try the following in an empty directory.
@@ -53,7 +53,16 @@ regression-runs --expect 'FAILED' \
     before after -- python -m pytest -q test_grid.py --junitxml=result.xml
 ```
 
-Each selected case must appear exactly once in its report. Cases can share a file or use separate reports. A missing or passing baseline case stops the run before the patch. A skipped case on the patch fails verification. If you supply `--junit-failure`, its text must occur in every selected baseline failure. Use separate invocations for different required diagnostics.
+Each selected case must appear exactly once in its report. Cases can share a file or use separate reports. A missing or passing baseline case stops the run before the patch. A skipped case on the patch fails verification. If you supply `--junit-failure`, its text must occur in every selected baseline failure. When each test has a different expected failure, select it with `--junit-case-failure`.
+
+```sh
+regression-runs --expect FAILED \
+    --junit-case-failure result.xml test_grid test_bus_count 'assert 9 == 10' \
+    --junit-case-failure result.xml test_grid test_branch_count 'assert 5 == 6' \
+    before after -- python -m pytest -q test_grid.py --junitxml=result.xml
+```
+
+This runs the command once per checkout. If the two messages are swapped, verification stops before running the patch. Each selected test must pass on the patch. You can also add plain `--junit-case` checks for other tests. Use either the global failure text or one per case in a single invocation.
 
 ## Distinguish similar failures
 

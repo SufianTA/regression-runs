@@ -195,6 +195,34 @@ class JUnitTest(unittest.TestCase):
                                *map(str, dirs), "--", sys.executable, "check.py"])
             return result, (dirs[1] / "ran").exists()
 
+    def test_independent_failure_messages(self):
+        loss = self.failure.replace("<failure/>", '<failure message="lost 4"/>')
+        voltage = self.failure.replace("loss", "voltage").replace("<failure/>", "<failure>low 3</failure>")
+        old = f"<testsuite>{loss}{voltage}</testsuite>"
+        new = f'<testsuite>{self.passed}{self.passed.replace("loss", "voltage")}</testsuite>'
+        for first, second, expected in [
+            ("lost 4", "low 3", (0, True)),
+            ("low 3", "lost 4", (1, False)),
+            ("lost 4", "lost 4", (1, False)),
+        ]:
+            with self.subTest(first=first, second=second):
+                args = ["--junit-case-failure", "out.xml", "Grid", "loss", first,
+                        "--junit-case-failure", "out.xml", "Grid", "voltage", second]
+                self.assertEqual(self.run_reports(old, new, extra=args), expected)
+
+    def test_case_failure_selects_patch_case_too(self):
+        old = self.failure.replace("<failure/>", "<failure>low 3</failure>")
+        extra = ["--junit-case-failure", "out.xml", "Grid", "voltage", "low 3"]
+        both = f'<testsuite>{self.failure}{old.replace("loss", "voltage")}</testsuite>'
+        self.assertEqual(self.run_reports(both, self.passed, extra=extra), (1, True))
+
+    def test_invalid_case_diagnostics(self):
+        flag = ["--junit-case-failure", "out.xml", "Grid", "loss"]
+        for args in (flag + [" "], flag + ["a"] + flag + ["b"], flag + ["a", "--junit-failure", "b"]):
+            with self.subTest(args=args), self.assertRaises(SystemExit) as err:
+                self.run_reports(self.failure, self.passed, extra=args)
+            self.assertEqual(err.exception.code, 2)
+
     def test_each_selected_case_must_reproduce(self):
         extra = ["--junit-case", "out.xml", "Grid", "voltage"]
         for other in ("", self.passed.replace("loss", "voltage")):

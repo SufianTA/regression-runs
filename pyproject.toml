@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "regression-runs"
-version = "0.7.0"
+version = "0.8.0"
 description = "Run one test command in two worktrees and verify both the old failure and the new result."
 readme = "README.md"
 requires-python = ">=3.10"
