@@ -8,10 +8,10 @@ A test that passes on both sides of a patch can hide a bug. Run the same command
 
 ## Try it
 
-The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.3.0) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
+The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.4.0) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
 
 ```sh
-python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.3.0/regression_runs-0.3.0-py3-none-any.whl
+python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.4.0/regression_runs-0.4.0-py3-none-any.whl
 ```
 
 Try the following in an empty directory.
@@ -36,6 +36,18 @@ regression-runs --expect-line 'ValueError: missing bus B9' --expect-exit 1 \
 ```
 
 Use either `--expect` for a substring or `--expect-line` for a full line. Repeat `--expect-line` to require several lines in any order. All line checks ignore surrounding whitespace and preserve case. Status alone cannot identify a failure, so `--expect-exit` always needs a message check.
+
+## Check the baseline environment
+
+A missing fixture can trigger the same error as the bug. If the original run prints both `fixture unavailable` and `ValueError: missing bus B9`, stop before running the patch.
+
+```sh
+regression-runs --expect-line 'ValueError: missing bus B9' --expect-exit 1 \
+    --reject-before-line 'fixture unavailable' --require-line '1 device checked' \
+    before after -- python check.py
+```
+
+Repeat `--reject-before-line` for other setup errors. It checks complete lines on the original run only. A match returns 1 and leaves the patch untouched.
 
 ## Catch partial runs
 
@@ -74,6 +86,7 @@ The links pair each proposed change with a pinned test run. The [combined workfl
 
 | Project | What to look for | Evidence |
 | --- | --- | --- |
+| [Arch2 #33](https://github.com/harvard-edge/arch2/pull/33) | When a sentence repeats 5 W on either side of 12 W, the middle edit used to fail. The check covers all three replacements and preserves the original line ending. | [Two failures, pre-commit and repository tests](https://github.com/SufianTA/regression-runs/actions/runs/53108676031) |
 | [MITgcm #1079](https://github.com/MITgcm/MITgcm/pull/1079) | The Python package listed `restore_MNC_keys` but did not import it. Both the documented example and wildcard imports now work outside the checkout. | [Two wheel installs](https://github.com/SufianTA/regression-runs/actions/runs/53104015234) |
 | [UpSetR #287](https://github.com/hms-dbmi/UpSetR/pull/287) | Factor labels 2, 1 and 0 produce six rows on the parent and three on the patch. The new test checks the exact memberships and rejects fractional counts. Both package checks have the same two vignette warnings. | [R package comparison](https://github.com/SufianTA/regression-runs/actions/runs/53103033689) |
 | [Hydra #265](https://github.com/MIT-SPARK/Hydra/pull/265) | Install the evaluation wheel outside the checkout. The original CLI cannot load its commands. The patched CLI reports 2 ms for objects and 1 ms for rooms on a one-frame log. | [Wheel and hooks](https://github.com/SufianTA/regression-runs/actions/runs/53097842273) |
