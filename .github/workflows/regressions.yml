@@ -1,0 +1,59 @@
+name: Regression runs
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest test_verify
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {"project":"MEM1","patch":"c6bb999b55e230a161b4b4db71c04fef1224111d","parent":"7571dccad9cbabc95ac7f46de4998e48a5472a19","source":"Mem1/inference/eval.py","expect":"ZeroDivisionError: division by zero","deps":"","check":"python -m unittest discover -s tests -p test_eval.py"}
+          - {"project":"Optical-Link-Budget","patch":"6e0da8453fbe69b492ba03e69780955b66e756e8","parent":"b7319600d689e2ae35aea0e7ea8848c1cd9d19c9","source":"OLBtools/__init__.py","expect":"not greater than 0","deps":"numpy scipy mpmath","check":"python -m unittest discover -s tests -p test_encircled_ratio.py"}
+          - {"project":"data-vault","patch":"d381461afce748e28f77af87dbfe1eaf9fd29d18","parent":"e8d32428549b6ee1864b2d9a4f6f4948805d5768","source":"scripts/data_gov/diff/diff.py","expect":"missing 1 required positional argument: 'log_level'","deps":"click tqdm","check":"python -m unittest discover -s tests -p test_diff.py"}
+    name: ${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: SufianTA/${{ matrix.project }}
+          ref: ${{ matrix.patch }}
+          path: after
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Restore the previous implementation alongside the new tests
+        env:
+          SOURCE: ${{ matrix.source }}
+          PARENT: ${{ matrix.parent }}
+        run: |
+          test "$(git -C after rev-parse HEAD^)" = "$PARENT"
+          cp -a after before
+          git -C before restore --source="$PARENT" -- "$SOURCE"
+      - name: Install test dependencies
+        if: matrix.deps != ''
+        env:
+          PACKAGES: ${{ matrix.deps }}
+        run: python -m pip install $PACKAGES
+      - name: Reproduce the failure and verify the patch
+        env:
+          EXPECT: ${{ matrix.expect }}
+          CHECK: ${{ matrix.check }}
+        run: python verify.py --expect "$EXPECT" before after -- $CHECK
