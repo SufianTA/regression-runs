@@ -1,0 +1,99 @@
+name: Report OpenCV output failures on the first publish
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/video-open.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  video:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: RobotLocomotion/drake
+          ref: e7cd32726458077771ca2a9d09939bcae4cfa3d0
+          persist-credentials: false
+      - name: Run the checked out Python writer with the Drake wheel and OpenCV
+        run: |
+          set -euo pipefail
+          python3.12 -m venv "$RUNNER_TEMP/env"
+          source "$RUNNER_TEMP/env/bin/activate"
+          pip install -q drake opencv-python-headless pillow black
+          pip list | grep -E 'drake |opencv|black '
+          export TEST_UNDECLARED_OUTPUTS_DIR="$RUNNER_TEMP/rendered"
+          mkdir -p "$TEST_UNDECLARED_OUTPUTS_DIR"
+          cat > "$RUNNER_TEMP/check.py" <<'CHECK'
+          import importlib.util
+          from pathlib import Path
+          import sys, unittest
+          import pydrake.visualization as vis
+
+          def load(name, path):
+              spec = importlib.util.spec_from_file_location(name, path)
+              mod = importlib.util.module_from_spec(spec)
+              spec.loader.exec_module(mod)
+              return mod
+
+          base = Path("bindings/pydrake/visualization")
+          vis.VideoWriter = load("checked_video", base / "_video.py").VideoWriter
+          tests = load("checked_tests", base / "test/video_test.py")
+          unittest.main(module=tests, verbosity=2)
+          CHECK
+          git apply - <<'TEST'
+          --- a/bindings/pydrake/visualization/test/video_test.py
+          +++ b/bindings/pydrake/visualization/test/video_test.py
+          @@ -10,4 +10,5 @@
+           from pydrake.systems.analysis import Simulator
+           from pydrake.systems.framework import DiagramBuilder
+          +from pydrake.systems.sensors import ImageRgba8U
+           from pydrake.visualization import VideoWriter
+           
+          @@ -132,4 +133,18 @@
+                       )
+           
+          +    @unittest.skipUnless(_PLATFORM_SUPPORTS_CV2, "Not tested on this platform")
+          +    def test_cv2_open_failure(self):
+          +        """Report an unwritable output path on the first publish."""
+          +        filename = os.path.join(
+          +            os.environ["TEST_UNDECLARED_OUTPUTS_DIR"], "missing", "out.mp4"
+          +        )
+          +        writer = VideoWriter(filename=filename, backend="cv2")
+          +        simulator = Simulator(writer)
+          +        writer.get_input_port().FixValue(
+          +            simulator.get_mutable_context(), ImageRgba8U(64, 48)
+          +        )
+          +        with self.assertRaisesRegex(RuntimeError, "out.mp4.*mp4v"):
+          +            simulator.AdvanceTo(0.01)
+          +
+               def test_bad_backend_1(self):
+                   """Tests detection of a malformed backend setting."""
+          TEST
+          if python "$RUNNER_TEMP/check.py" TestVideoWriter.test_cv2_open_failure > /tmp/before 2>&1; then exit 1; fi
+          cat /tmp/before
+          grep -F 'RuntimeError not raised' /tmp/before
+          git apply - <<'FIX'
+          --- a/bindings/pydrake/visualization/_video.py
+          +++ b/bindings/pydrake/visualization/_video.py
+          @@ -282,7 +282,13 @@
+                       fourcc = cv2.VideoWriter.fourcc(*self._fourcc)
+                       (height, width, _) = rgba.shape
+          -            self._cv2_writer = cv2.VideoWriter(
+          +            writer = cv2.VideoWriter(
+                           self._filename, fourcc, self._fps, (width, height)
+                       )
+          +            if not writer.isOpened():
+          +                raise RuntimeError(
+          +                    f"Could not open video file {self._filename!r} "
+          +                    f"with fourcc={self._fourcc!r}"
+          +                )
+          +            self._cv2_writer = writer
+                   bgra = cv2.cvtColor(rgba, cv2.COLOR_RGB2BGR)
+                   self._cv2_writer.write(bgra)
+          FIX
+          git diff --check
+          python "$RUNNER_TEMP/check.py" TestVideoWriter.test_cv2_open_failure
+          python "$RUNNER_TEMP/check.py"
+          black --check --line-length 79 bindings/pydrake/visualization/{_video.py,test/video_test.py}
