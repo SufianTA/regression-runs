@@ -1,0 +1,89 @@
+name: Check fractional seconds across calendar boundaries
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/hail-timex.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    strategy:
+      matrix:
+        python: ['3.10', '3.12']
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: hail-is/hail
+          ref: 0d0bf97fd28fdeb8b369fcd9371d7bacc6b1841b
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Reproduce out-of-range microseconds on main
+        run: |
+          python -m pip install pytest ruff
+          make -C hail python/hailtop/version.py
+          git apply - <<'PATCH'
+          --- a/hail/python/test/hailtop/test_timex.py
+          +++ b/hail/python/test/hailtop/test_timex.py
+          @@ -125,3 +125,20 @@
+               tzinfo = datetime.timezone.utc
+               expected = datetime.datetime(2022, 12, 27, 16, 48, 6, 123456, tzinfo)
+               assert actual == expected
+          +
+          +
+          +def test_round_up_across_year_boundary():
+          +    actual = timex.parse_rfc3339('2026-12-31T23:59:59.9999995Z')
+          +    assert actual == datetime.datetime(2027, 1, 1, tzinfo=datetime.timezone.utc)
+          +
+          +
+          +def test_round_up_with_offset():
+          +    actual = timex.parse_rfc3339('2024-02-28T23:59:59.999999999-04:35')
+          +    tzinfo = datetime.timezone(datetime.timedelta(hours=-4, minutes=-35))
+          +    assert actual == datetime.datetime(2024, 2, 29, tzinfo=tzinfo)
+          +    assert actual.tzinfo == tzinfo
+          +
+          +
+          +def test_just_below_rollover():
+          +    actual = timex.parse_rfc3339('2026-12-31T23:59:59.999999499Z')
+          +    assert actual == datetime.datetime(2026, 12, 31, 23, 59, 59, 999999, datetime.timezone.utc)
+          PATCH
+          cd hail/python
+          rc=0
+          python -m pytest -q test/hailtop/test_timex.py > "$RUNNER_TEMP/old" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/old"
+          test "$rc" = 1
+          grep -F 'microsecond must be in 0..999999' "$RUNNER_TEMP/old"
+          grep -F '2 failed, 13 passed' "$RUNNER_TEMP/old"
+      - name: Verify the carry, offset and adjacent timestamps
+        run: |
+          git apply - <<'PATCH'
+          --- a/hail/python/hailtop/timex.py
+          +++ b/hail/python/hailtop/timex.py
+          @@ -61,13 +61,15 @@
+                       magnitude_relative_to_micro = 10 ** (6 - n_digits)
+                       microsecond = int(fractional_second) * magnitude_relative_to_micro
+           
+          -    return datetime.datetime(
+          +    carry = microsecond == 1_000_000
+          +    result = datetime.datetime(
+                   year=int(year),
+                   month=int(month),
+                   day=int(day),
+                   hour=int(hour),
+                   minute=int(minute),
+                   second=int(second),
+          -        microsecond=microsecond,
+          +        microsecond=0 if carry else microsecond,
+                   tzinfo=tz,
+               )
+          +    return result + datetime.timedelta(seconds=1) if carry else result
+          PATCH
+          git diff --check
+          cd hail/python
+          python -m pytest -q test/hailtop/test_timex.py test/hailtop/test_humanizex.py
+          ruff check hailtop/timex.py test/hailtop/test_timex.py
+          ruff format --check hailtop/timex.py test/hailtop/test_timex.py
