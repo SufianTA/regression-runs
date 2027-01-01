@@ -51,7 +51,7 @@ jobs:
                    raise Exception("""The number of columns in the CSV was not
           --- a/tests/io/test_convert.py
           +++ b/tests/io/test_convert.py
-          @@ -1339,6 +1339,33 @@
+          @@ -1339,6 +1339,35 @@
                    assert ann.symbol == ['"', '"']
                    assert ann.aux_note == ["p-wave", "qrs"]
            
@@ -68,7 +68,9 @@ jobs:
           +            ),
           +        ],
           +    )
-          +    def test_numeric_descriptions(self, tmp_path, header, columns, rows, samples, notes):
+          +    def test_numeric_descriptions(
+          +        self, tmp_path, header, columns, rows, samples, notes
+          +    ):
           +        """Keep leading zeros in event codes in memory and on disk."""
           +        csv_file = tmp_path / "events.csv"
           +        csv_file.write_text((columns + "\n" if header else "") + rows)
