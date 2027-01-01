@@ -213,6 +213,18 @@ class JUnitTest(unittest.TestCase):
             with self.subTest(cases=cases):
                 self.assertEqual(self.run_reports(self.failure, f"<testsuite>{cases}</testsuite>"), (1, True))
 
+    def test_passing_on_retry_is_not_a_clean_pass(self):
+        for tag in ("flakyFailure", "flakyError", "rerunFailure", "rerunError"):
+            with self.subTest(tag=tag):
+                case = self.passed.replace("/>", f"><{tag}/></testcase>")
+                report = f'<testsuite xmlns="urn:example">{case}</testsuite>'
+                self.assertEqual(self.run_reports(self.failure, report), (1, True))
+
+    def test_retry_in_another_case_is_unrelated(self):
+        other = '<testcase classname="Grid" name="other"><flakyFailure/></testcase>'
+        report = f'<testsuite>{other}{self.passed}</testsuite>'
+        self.assertEqual(self.run_reports(self.failure, report), (0, True))
+
     def test_other_failure_cannot_supply_the_diagnostic(self):
         baseline = ('<testsuite><testcase classname="Grid" name="setup">'
                     '<failure>wrong value</failure></testcase>'

@@ -86,7 +86,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test -f dist/regression_runs-0.6.0-py3-none-any.whl
-          gh release create v0.6.0 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Regression runs 0.6.0" \
-            --notes "Use --junit-failure TEXT with --junit-case to require a diagnostic from the selected test. A second failing test can no longer supply the evidence when this check is enabled. Tested with Python 3.10 and 3.14."
+          test -f dist/regression_runs-0.6.1-py3-none-any.whl
+          gh release create v0.6.1 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Regression runs 0.6.1" \
+            --notes "A patched JUnit case must pass without Surefire failure or error retries. Retry markers in unrelated cases do not affect the check. Tested with Python 3.10 and 3.14."

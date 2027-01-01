@@ -52,6 +52,12 @@ def check_case(directory, case, side, diagnostic=None):
         print(f"{classname}::{name} did not run on the {side}.", file=sys.stderr)
         return False
     outcomes = {child.tag.rsplit("}", 1)[-1] for child in matches[0]}
+    # A Surefire retry can leave a successful exit code and a failed first attempt.
+    if side == "patch":
+        retries = outcomes & {"flakyFailure", "flakyError", "rerunFailure", "rerunError"}
+        if retries:
+            print(f"{classname}::{name} needed a retry on the patch.", file=sys.stderr)
+            return False
     outcomes &= {"failure", "skipped", "error"}
     expected = {"failure"} if side == "baseline" else set()
     if outcomes != expected:

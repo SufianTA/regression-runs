@@ -8,10 +8,10 @@ A test that passes on both sides of a patch can hide a bug. Run the same command
 
 ## Try it
 
-The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.6.0) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
+The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.6.1) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
 
 ```sh
-python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.6.0/regression_runs-0.6.0-py3-none-any.whl
+python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.6.1/regression_runs-0.6.1-py3-none-any.whl
 ```
 
 Try the following in an empty directory.
@@ -38,7 +38,7 @@ regression-runs --expect 'assert 9 == 10' --expect-exit 1 \
 
 Each checkout must start without `result.xml`. The runner leaves both reports in place for inspection. Move them before repeating the command or choose another relative filename in both flags.
 
-The original report must contain exactly one matching test with a `failure` element. The patched report must contain that same case once, with no `failure`, `error` or `skipped` element. Parameter IDs are part of the name. Missing, ambiguous and unreadable reports fail the check. The text condition still applies to the whole command output.
+The original report must contain exactly one matching test with a `failure` element. The patched report must contain that same case once, with no `failure`, `error` or `skipped` element. A pass on retry can mask an intermittent failure. The selected patched case also fails the check if its XML contains a Surefire retry marker (`flakyFailure`, `flakyError`, `rerunFailure` or `rerunError`). Retries in unrelated cases do not change the selected result. Parameter IDs are part of the name. Missing, ambiguous and unreadable reports fail the check. The text condition still applies to the whole command output.
 
 If two tests fail, the expected message can come from the wrong one. Add `--junit-failure 'assert 9 == 10'` alongside `--junit-case` in the example above to require the literal text in that case’s baseline failure message or body. Output from a different test or a separate `system-out` element cannot satisfy this condition.
 
@@ -102,6 +102,9 @@ The links pair each proposed change with a pinned test run. The [combined workfl
 
 | Project | What to look for | Evidence |
 | --- | --- | --- |
+| [TxGNN #32](https://github.com/mims-harvard/TxGNN/pull/32) | Check seeded row order and membership when splitting a table on pandas 1.5.3 and 2.2.3. The old code failed on five paths after DataFrame.append was removed. | [Two-version comparison](https://github.com/SufianTA/regression-runs/actions/runs/53149322540) |
+| [PrimeKG #29](https://github.com/mims-harvard/PrimeKG/pull/29) | Resolve dependencies on Ubuntu 22.04. Check the CSV query, XML support and two local readers without downloading a dataset. | [Processing environment](https://github.com/SufianTA/regression-runs/actions/runs/53148741866) |
+| [Kimera #21](https://github.com/MIT-SPARK/Kimera/pull/21) | Identify the branch containing the ROS 2 VIO package and compare launch files with the ROS 1 example. | [Manifest and link checks](https://github.com/SufianTA/regression-runs/actions/runs/53148741858) |
 | [Dataverse #13075](https://github.com/IQSS/dataverse/pull/13075) | Search for a dataset in Chromium. The result cards lose the data table role while the title link and advanced search still work. | [SearchJT before and after](https://github.com/SufianTA/regression-runs/actions/runs/53146187996) |
 | [DAAAM #25](https://github.com/MIT-SPARK/DAAAM/pull/25) | Read a binary COLMAP camera and project an off-axis point. Dropping the first radial coefficient shifts x from 563.75 to 570. | [Three tests and OpenCV projections](https://github.com/SufianTA/regression-runs/actions/runs/53147164366) |
 | [GenX #946](https://github.com/GenXProject/GenX.jl/issues/946) | Reuse an output directory after switching from CSV to gzip. The reader returns the old annual sum of 10 even though the new file contains 20. | [Julia reproduction and controls](https://github.com/SufianTA/regression-runs/actions/runs/53146646982) |
