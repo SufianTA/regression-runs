@@ -16,6 +16,9 @@ jobs:
           repository: mims-harvard/TxGNN
           ref: 0e0203c3939f7d12da27aaf10e55daaff5424023
           persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.11"
       - name: Check the parent and patch on pandas 1.5 and 2.2
         run: |
           set -euo pipefail
