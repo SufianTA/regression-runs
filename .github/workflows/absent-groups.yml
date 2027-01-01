@@ -9,7 +9,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -20,7 +20,7 @@ jobs:
       - name: Install R and package dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends r-base r-cran-matchit r-cran-combinat r-cran-randomforest r-cran-testthat r-cran-amelia r-cran-knitr r-cran-rmarkdown r-cran-shiny r-cran-rcmdcheck pandoc
+          sudo apt-get install -y --no-install-recommends r-base r-cran-matchit r-cran-combinat r-cran-randomforest r-cran-testthat r-cran-amelia r-cran-knitr r-cran-rmarkdown r-cran-shiny r-cran-rcmdcheck pandoc qpdf ghostscript
       - name: Compare the same four units on master and the patch
         run: |
           set -euo pipefail
@@ -123,4 +123,4 @@ jobs:
           git diff --check
           Rscript "$RUNNER_TEMP/units.R" 2
           Rscript -e 'testthat::test_local(reporter="summary",stop_on_failure=TRUE)'
-          Rscript -e 'rcmdcheck::rcmdcheck(args=c("--no-manual","--no-build-vignettes"),build_args=c("--no-manual","--no-build-vignettes"),error_on="error")'
+          Rscript -e 'rcmdcheck::rcmdcheck(args=c("--no-manual"),build_args=c("--no-manual"),error_on="error")'
