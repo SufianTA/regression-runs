@@ -1,0 +1,41 @@
+name: Verify partial CSV scans and configurable missing value thresholds
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/missing-values.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/physionet
+          ref: 82378934e54d939411c252bdbb8e311e1ffc3c6c
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Check patch and install dependencies
+        run: |
+          test "$(git rev-parse HEAD^)" = 9fdb2632eeb17f3ca7d12c76a76bffc187a61045
+          git diff --check HEAD^ HEAD
+          python -m pip install -e ".[dev]" flake8
+      - name: Run the new test against the original code
+        run: |
+          git restore --source=HEAD^ -- physionet/validate/checks/quality.py
+          status=0
+          python -m pytest -q tests/validate/test_checks.py::TestQualityChecks > "$RUNNER_TEMP/before" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/before"
+          test "$status" = 1
+          grep -F "4 failed" "$RUNNER_TEMP/before"
+          git restore -- physionet/validate/checks/quality.py
+      - name: Verify the fix
+        run: |
+          python -m pytest -q tests/validate/test_checks.py::TestQualityChecks
+          flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+          python -m pytest -q .
