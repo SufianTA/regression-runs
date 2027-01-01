@@ -1,0 +1,40 @@
+name: Compare warp sample rankings across timeline widths
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/warp-timeline.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/ncu-report-skill
+          ref: e98bd1b837c8238f559fe4148305cd0ab4bc1246
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Check patch and install dependencies
+        run: |
+          test "$(git rev-parse HEAD^)" = c7980a43cb88a8734d113b22b57ff66746cf5719
+          git diff --check HEAD^ HEAD
+          python -m compileall -q helpers
+      - name: Run the new test against the original code
+        run: |
+          git restore --source=HEAD^ -- helpers/plot_timeline.py helpers/ncu_utils.py
+          status=0
+          python -m unittest discover -s helpers -p test_plot_timeline.py -v > "$RUNNER_TEMP/before" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/before"
+          test "$status" = 1
+          grep -F "stall reason: wait" "$RUNNER_TEMP/before"
+          git restore -- helpers/plot_timeline.py helpers/ncu_utils.py
+      - name: Verify the fix
+        run: |
+          python -m unittest discover -s helpers -p test_plot_timeline.py -v
+          python -m compileall -q helpers
