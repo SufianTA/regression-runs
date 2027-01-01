@@ -64,6 +64,14 @@ jobs:
           regression-runs --expect 'assert 9 == 10' --expect-exit 1 --junit-case skip.xml test_grid test_bus_count before after -- python -m pytest -q test_grid.py --junitxml=skip.xml 2>reason || rc=$?
           test "$rc" = 1
           grep -F 'Unexpected patch result for test_grid::test_bus_count: skipped' reason
+          echo 'def test_branch_count(): assert 5 == 6' >> before/test_grid.py
+          echo 'def test_branch_count(): assert 6 == 6' >> after/test_grid.py
+          rc=0
+          regression-runs --expect FAILED --junit-case pair.xml test_grid test_bus_count --junit-case pair.xml test_grid test_branch_count before after -- python -m pytest -q test_grid.py --junitxml=pair.xml 2>pair.err || rc=$?
+          test "$rc" = 1
+          grep -F 'Unexpected patch result for test_grid::test_bus_count: skipped' pair.err
+          sed -i '1cdef test_bus_count(): assert 10 == 10' after/test_grid.py
+          regression-runs --expect FAILED --junit-case both.xml test_grid test_bus_count --junit-case both.xml test_grid test_branch_count before after -- python -m pytest -q test_grid.py --junitxml=both.xml
       - uses: actions/upload-artifact@v4
         if: matrix.python == '3.14'
         with:
@@ -86,7 +94,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test -f dist/regression_runs-0.6.1-py3-none-any.whl
-          gh release create v0.6.1 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Regression runs 0.6.1" \
-            --notes "A patched JUnit case must pass without Surefire failure or error retries. Retry markers in unrelated cases do not affect the check. Tested with Python 3.10 and 3.14."
+          test -f dist/regression_runs-0.7.0-py3-none-any.whl
+          gh release create v0.7.0 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Regression runs 0.7.0" \
+            --notes "Repeat --junit-case to require each named regression to fail on the baseline and pass on the patch. Tested on Python 3.10 and 3.14 with real pytest reports."

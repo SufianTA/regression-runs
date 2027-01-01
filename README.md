@@ -8,10 +8,10 @@ A test that passes on both sides of a patch can hide a bug. Run the same command
 
 ## Try it
 
-The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.6.1) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
+The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.7.0) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
 
 ```sh
-python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.6.1/regression_runs-0.6.1-py3-none-any.whl
+python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.7.0/regression_runs-0.7.0-py3-none-any.whl
 ```
 
 Try the following in an empty directory.
@@ -41,6 +41,19 @@ Each checkout must start without `result.xml`. The runner leaves both reports in
 The original report must contain exactly one matching test with a `failure` element. The patched report must contain that same case once, with no `failure`, `error` or `skipped` element. A pass on retry can mask an intermittent failure. The selected patched case also fails the check if its XML contains a Surefire retry marker (`flakyFailure`, `flakyError`, `rerunFailure` or `rerunError`). Retries in unrelated cases do not change the selected result. Parameter IDs are part of the name. Missing, ambiguous and unreadable reports fail the check. The text condition still applies to the whole command output.
 
 If two tests fail, the expected message can come from the wrong one. Add `--junit-failure 'assert 9 == 10'` alongside `--junit-case` in the example above to require the literal text in that case’s baseline failure message or body. Output from a different test or a separate `system-out` element cannot satisfy this condition.
+
+## Check more than one regression
+
+A patch can fix one case and skip another. Repeat `--junit-case` to require both to fail on the original code and pass on the patch.
+
+```sh
+regression-runs --expect 'FAILED' \
+    --junit-case result.xml test_grid test_bus_count \
+    --junit-case result.xml test_grid test_branch_count \
+    before after -- python -m pytest -q test_grid.py --junitxml=result.xml
+```
+
+Each selected case must appear exactly once in its report. Cases can share a file or use separate reports. A missing or passing baseline case stops the run before the patch. A skipped case on the patch fails verification. If you supply `--junit-failure`, its text must occur in every selected baseline failure. Use separate invocations for different required diagnostics.
 
 ## Distinguish similar failures
 
@@ -102,6 +115,7 @@ The links pair each proposed change with a pinned test run. The [combined workfl
 
 | Project | What to look for | Evidence |
 | --- | --- | --- |
+| [Picard #2146](https://github.com/broadinstitute/picard/pull/2146) | Convert a nested option containing `run=1/part=2.txt`. The old translator replaced both equals signs in the path with spaces. | [Java 17, both parser modes](https://github.com/SufianTA/regression-runs/actions/runs/53160796676) |
 | [Drake #25510](https://github.com/RobotLocomotion/drake/pull/25510) | Publish a frame to a missing directory. OpenCV returned a closed writer and the simulation continued silently. The first publish now raises a descriptive error. | [Before and after, eight video tests](https://github.com/SufianTA/regression-runs/actions/runs/53153857448) |
 | [OptimusKG #222](https://github.com/mims-harvard/OptimusKG/pull/222) | Sync one or both Parquet datasets in the same YAML file. The original writer discarded sibling entries. Both regression tests check what survives on disk. | [Catalog tests and type comparison](https://github.com/SufianTA/regression-runs/actions/runs/53153668330) |
 | [TxGNN #32](https://github.com/mims-harvard/TxGNN/pull/32) | Check seeded row order and membership when splitting a table on pandas 1.5.3 and 2.2.3. The old code failed on five paths after DataFrame.append was removed. | [Two-version comparison](https://github.com/SufianTA/regression-runs/actions/runs/53149322540) |

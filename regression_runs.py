@@ -32,18 +32,30 @@ def matches_lines(output, lines, side, rejected=()):
     return True
 
 
-def check_case(directory, case, side, diagnostic=None):
-    filename, classname, name = case
-    try:
-        report = ElementTree.parse(directory / filename)
-    except (OSError, ElementTree.ParseError, LookupError, ValueError) as exc:
-        print(f"Cannot read {side} JUnit report: {exc}", file=sys.stderr)
-        return False
-    matches = [
-        node for node in report.iter()
-        if node.tag.rsplit("}", 1)[-1] == "testcase"
-        and node.get("classname") == classname and node.get("name") == name
-    ]
+def check_reports(directory, cases, side, diagnostic=None):
+    """Read each JUnit file once, even when several tests share a report."""
+    reports = {}
+    for filename, classname, name in cases:
+        reports.setdefault(Path(filename), {}).setdefault((classname, name), [])
+
+    for filename, selected in reports.items():
+        try:
+            report = ElementTree.parse(directory / filename)
+        except (OSError, ElementTree.ParseError, LookupError, ValueError) as exc:
+            print(f"Cannot read {side} JUnit report {filename}: {exc}", file=sys.stderr)
+            return False
+        for node in report.iter():
+            if node.tag.rsplit("}", 1)[-1] == "testcase":
+                key = (node.get("classname"), node.get("name"))
+                if key in selected:
+                    selected[key].append(node)
+        for (classname, name), matches in selected.items():
+            if not check_case(matches, classname, name, side, diagnostic):
+                return False
+    return True
+
+
+def check_case(matches, classname, name, side, diagnostic):
     if len(matches) != 1:
         print(f"Found {len(matches)} results for {classname}::{name} on the {side}, expected one.",
               file=sys.stderr)
@@ -95,11 +107,11 @@ def main(argv=None):
         help="fail if the patch prints this complete line, repeat for multiple lines",
     )
     parser.add_argument(
-        "--junit-case", nargs=3, metavar=("FILE", "CLASS", "NAME"),
-        help="require a fresh JUnit report where one named case fails and then passes",
+        "--junit-case", action="append", default=[], nargs=3, metavar=("FILE", "CLASS", "NAME"),
+        help="require a fresh JUnit report where the case fails and then passes, repeat for more cases",
     )
     parser.add_argument("--junit-failure", metavar="TEXT",
-                        help="require this text in the selected baseline case's failure message or body")
+                        help="require this text in every selected baseline case's failure message or body")
     parser.add_argument("--timeout", default=120, type=int, help="seconds per run")
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
@@ -125,8 +137,7 @@ def main(argv=None):
     if args.junit_failure is not None:
         if not args.junit_case or not args.junit_failure.strip():
             parser.error("--junit-failure requires --junit-case and nonblank failure text")
-    if args.junit_case:
-        filename, classname, name = args.junit_case
+    for filename, classname, name in args.junit_case:
         report = Path(filename)
         if report.is_absolute() or report.drive or ".." in report.parts or not report.name:
             parser.error("JUnit report must be relative to each working directory")
@@ -156,10 +167,10 @@ def main(argv=None):
         return 1
     if not matches_lines(before.stdout, args.expect_line, "baseline", args.reject_before_line):
         return 1
-    if args.junit_case:
-        if not check_case(args.before, args.junit_case, "baseline", args.junit_failure):
-            return 1
-        target = args.after / args.junit_case[0]
+    if not check_reports(args.before, args.junit_case, "baseline", args.junit_failure):
+        return 1
+    for filename, _, _ in args.junit_case:
+        target = args.after / filename
         if target.exists() or target.is_symlink():
             print("Patch report already exists before the patch run.", file=sys.stderr)
             return 1
@@ -173,7 +184,7 @@ def main(argv=None):
         return 1
     if not matches_lines(after.stdout, args.require_line, "patch", args.reject_line):
         return 1
-    if args.junit_case and not check_case(args.after, args.junit_case, "patch"):
+    if not check_reports(args.after, args.junit_case, "patch"):
         return 1
     print("Reproduced on the baseline. Passed on the patch.")
     return 0

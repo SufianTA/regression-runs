@@ -176,7 +176,7 @@ class JUnitTest(unittest.TestCase):
     failure = '<testcase classname="Grid" name="loss"><failure/></testcase>'
     passed = '<testcase classname="Grid" name="loss"/>'
 
-    def run_reports(self, before, after, *, stale=False, filename="out.xml", diagnostic=None):
+    def run_reports(self, before, after, *, stale=False, filename="out.xml", diagnostic=None, extra=()):
         with TemporaryDirectory() as tmp:
             dirs = [Path(tmp) / side for side in ("old", "new")]
             for directory, report in zip(dirs, (before, after)):
@@ -191,9 +191,45 @@ class JUnitTest(unittest.TestCase):
                 (dirs[1] / "out.xml").write_text(self.passed)
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 options = [] if diagnostic is None else ["--junit-failure", diagnostic]
-                result = main([*options, "--expect", "wrong value", "--junit-case", filename, "Grid", "loss",
+                result = main([*options, *extra, "--expect", "wrong value", "--junit-case", filename, "Grid", "loss",
                                *map(str, dirs), "--", sys.executable, "check.py"])
             return result, (dirs[1] / "ran").exists()
+
+    def test_each_selected_case_must_reproduce(self):
+        extra = ["--junit-case", "out.xml", "Grid", "voltage"]
+        for other in ("", self.passed.replace("loss", "voltage")):
+            with self.subTest(other=other):
+                before = f"<testsuite>{other}{self.failure}</testsuite>"
+                self.assertEqual(self.run_reports(before, self.passed, extra=extra), (1, False))
+
+    def test_each_selected_case_must_pass(self):
+        extra = ["--junit-case", "out.xml", "Grid", "voltage"]
+        other = self.failure.replace("loss", "voltage")
+        before = f"<testsuite>{other}{self.failure}</testsuite>"
+        for result in ("", other.replace("failure", "skipped"), other.replace("failure", "flakyError")):
+            with self.subTest(result=result):
+                after = f"<testsuite>{result}{self.passed}</testsuite>"
+                self.assertEqual(self.run_reports(before, after, extra=extra), (1, True))
+        after = f'<testsuite>{self.passed.replace("loss", "voltage")}{self.passed}</testsuite>'
+        self.assertEqual(self.run_reports(before, after, extra=extra), (0, True))
+
+    def test_failure_text_applies_to_each_case(self):
+        extra = ["--junit-case", "out.xml", "Grid", "voltage"]
+        other = self.failure.replace("loss", "voltage")
+        loss = self.failure.replace("<failure/>", "<failure>wrong value</failure>")
+        before = f"<testsuite>{other}{loss}</testsuite>"
+        self.assertEqual(self.run_reports(before, self.passed, diagnostic="wrong value", extra=extra),
+                         (1, False))
+
+    def test_missing_first_report_stops_before_patch(self):
+        extra = ["--junit-case", "missing.xml", "Grid", "voltage"]
+        self.assertEqual(self.run_reports(self.failure, self.passed, extra=extra), (1, False))
+
+    def test_invalid_first_path_is_not_shadowed(self):
+        extra = ["--junit-case", "../other.xml", "Grid", "voltage"]
+        with self.assertRaises(SystemExit) as err:
+            self.run_reports(self.failure, self.passed, extra=extra)
+        self.assertEqual(err.exception.code, 2)
 
     def test_same_case_fails_then_passes(self):
         old = f'<testsuites><testsuite>{self.failure}</testsuite></testsuites>'
