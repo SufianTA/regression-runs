@@ -52,6 +52,18 @@ jobs:
           regression-runs --expect-line 'ValueError: missing bus B9' --expect-exit 1 --reject-before-line 'fixture unavailable' before after -- python check.py || rc=$?
           test "$rc" = 1
           test ! -e after/ran
+      - name: Check pytest reports from the installed wheel
+        run: |
+          python -m pip install pytest
+          cd "$RUNNER_TEMP"
+          echo 'def test_bus_count(): assert 9 == 10' > before/test_grid.py
+          echo 'def test_bus_count(): assert 10 == 10' > after/test_grid.py
+          regression-runs --expect 'assert 9 == 10' --expect-exit 1 --junit-case result.xml test_grid test_bus_count before after -- python -m pytest -q test_grid.py --junitxml=result.xml
+          echo 'def test_bus_count(): import pytest; pytest.skip("no fixture")' > after/test_grid.py
+          rc=0
+          regression-runs --expect 'assert 9 == 10' --expect-exit 1 --junit-case skip.xml test_grid test_bus_count before after -- python -m pytest -q test_grid.py --junitxml=skip.xml 2>reason || rc=$?
+          test "$rc" = 1
+          grep -F 'Unexpected patch result for test_grid::test_bus_count: skipped' reason
       - uses: actions/upload-artifact@v4
         if: matrix.python == '3.14'
         with:
@@ -74,7 +86,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test -f dist/regression_runs-0.4.0-py3-none-any.whl
-          gh release create v0.4.0 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Regression runs 0.4.0" \
-            --notes "Use --reject-before-line to stop before running the patch if the baseline reports a missing fixture or another unrelated error. Tested with Python 3.10 and 3.14."
+          test -f dist/regression_runs-0.5.0-py3-none-any.whl
+          gh release create v0.5.0 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Regression runs 0.5.0" \
+            --notes "Use --junit-case FILE CLASS NAME to verify that the same test fails and then passes. A missing, duplicated or skipped case cannot satisfy the check. Tested with Python 3.10 and 3.14."

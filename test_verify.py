@@ -170,3 +170,76 @@ class VerifyTest(unittest.TestCase):
                     "--reject-before-line", line, default=False,
                 )
             self.assertEqual(err.exception.code, 2)
+
+
+class JUnitTest(unittest.TestCase):
+    failure = '<testcase classname="Grid" name="loss"><failure/></testcase>'
+    passed = '<testcase classname="Grid" name="loss"/>'
+
+    def run_reports(self, before, after, *, stale=False, filename="out.xml"):
+        with TemporaryDirectory() as tmp:
+            dirs = [Path(tmp) / side for side in ("old", "new")]
+            for directory, report in zip(dirs, (before, after)):
+                directory.mkdir()
+                script = "from pathlib import Path\nPath('ran').touch()\n"
+                if report:
+                    script += f"Path('out.xml').write_text({report!r})\n"
+                if directory == dirs[0]:
+                    script += "raise ValueError('wrong value')\n"
+                (directory / "check.py").write_text(script)
+            if stale:
+                (dirs[1] / "out.xml").write_text(self.passed)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                result = main(["--expect", "wrong value", "--junit-case", filename, "Grid", "loss",
+                               *map(str, dirs), "--", sys.executable, "check.py"])
+            return result, (dirs[1] / "ran").exists()
+
+    def test_same_case_fails_then_passes(self):
+        old = f'<testsuites><testsuite>{self.failure}</testsuite></testsuites>'
+        new = f'<testsuite xmlns="urn:example">{self.passed}</testsuite>'
+        self.assertEqual(self.run_reports(old, new), (0, True))
+
+    def test_baseline_must_fail_in_the_requested_case(self):
+        for cases in (self.passed, self.failure.replace("failure", "error"),
+                      self.failure.replace("loss", "losses"), self.failure * 2):
+            with self.subTest(cases=cases):
+                self.assertEqual(self.run_reports(f"<testsuite>{cases}</testsuite>", ""), (1, False))
+
+    def test_zero_exit_does_not_prove_the_case_passed(self):
+        for cases in ("", self.failure, self.passed.replace("Grid", "Other"),
+                      self.failure.replace("failure", "skipped"), self.passed * 2,
+                      self.passed.replace("/>", ' status="notrun"/>')):
+            with self.subTest(cases=cases):
+                self.assertEqual(self.run_reports(self.failure, f"<testsuite>{cases}</testsuite>"), (1, True))
+
+    def test_report_must_be_present_and_parseable(self):
+        for report in ("", "<testsuite>"):
+            with self.subTest(report=report):
+                self.assertEqual(self.run_reports(report, self.passed), (1, False))
+                self.assertEqual(self.run_reports(self.failure, report), (1, True))
+
+    def test_old_patch_report_is_never_reused(self):
+        self.assertEqual(self.run_reports(self.failure, "", stale=True), (1, False))
+
+    def test_disallow_shared_or_external_report_path(self):
+        for name in ("../out.xml", str(Path.cwd() / "out.xml"), "."):
+            with self.subTest(name=name), self.assertRaises(SystemExit) as err:
+                self.run_reports("", "", filename=name)
+            self.assertEqual(err.exception.code, 2)
+
+    def test_baseline_cannot_supply_the_patch_report(self):
+        with TemporaryDirectory() as tmp:
+            before, after = Path(tmp) / "old", Path(tmp) / "new"
+            before.mkdir()
+            after.mkdir()
+            script = ("from pathlib import Path; "
+                      f"Path('out.xml').write_text({self.failure!r}); "
+                      f"Path('../new/out.xml').write_text({self.passed!r}); "
+                      "raise ValueError('wrong value')")
+            (before / "check.py").write_text(script)
+            (after / "check.py").write_text("from pathlib import Path; Path('ran').touch()")
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                result = main(["--expect", "wrong value", "--junit-case", "out.xml", "Grid", "loss",
+                               str(before), str(after), "--", sys.executable, "check.py"])
+            self.assertEqual(result, 1)
+            self.assertFalse((after / "ran").exists())

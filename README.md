@@ -8,10 +8,10 @@ A test that passes on both sides of a patch can hide a bug. Run the same command
 
 ## Try it
 
-The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.4.0) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
+The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.5.0) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
 
 ```sh
-python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.4.0/regression_runs-0.4.0-py3-none-any.whl
+python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.5.0/regression_runs-0.5.0-py3-none-any.whl
 ```
 
 Try the following in an empty directory.
@@ -25,6 +25,20 @@ regression-runs --expect 'missing bus B9' --require-line '1 device checked' \
 ```
 
 Change the second script to print `11 devices checked` or only `skipped`. Both commands still exit successfully on the patched side. The runner now fails because the required line is absent.
+
+## Did the same test pass?
+
+A suite can exit zero after skipping the one case that exposed a bug. Use the exact `classname` and `name` from a pytest JUnit report to check that specific case.
+
+```sh
+regression-runs --expect 'assert 9 == 10' --expect-exit 1 \
+    --junit-case result.xml test_grid test_bus_count \
+    before after -- python -m pytest -q test_grid.py --junitxml=result.xml
+```
+
+Each checkout must start without `result.xml`. The runner leaves both reports in place for inspection. Move them before repeating the command or choose another relative filename in both flags.
+
+The original report must contain exactly one matching test with a `failure` element. The patched report must contain that same case once, with no `failure`, `error` or `skipped` element. Parameter IDs are part of the name. Missing, ambiguous and unreadable reports fail the check. The text condition still applies to the whole command output.
 
 ## Distinguish similar failures
 
@@ -86,6 +100,8 @@ The links pair each proposed change with a pinned test run. The [combined workfl
 
 | Project | What to look for | Evidence |
 | --- | --- | --- |
+| [Chronos #18](https://github.com/mitdbg/chronos/pull/18) | Two invalid byte sequences resolved to the same SQLite file. A third case checks the explicitly encoded replacement character. | [Workspace CLI tests](https://github.com/SufianTA/regression-runs/actions/runs/53120819836) |
+| [LawSkills #24](https://github.com/harvard-lil/lawskills-hub/pull/24) | Delay a trace response, select another conversation, then release the old success or error. | [Two Chromium tests](https://github.com/SufianTA/regression-runs/actions/runs/53120795574) |
 | [llm-awq #360](https://github.com/mit-han-lab/llm-awq/pull/360) | Replace a child called 1 in a sequence registered in the order 1, 0. Check the intended layer and its untouched sibling. | [CPU test on PyTorch 2.3.0](https://github.com/SufianTA/regression-runs/actions/runs/53114639866) |
 | [Hail #16108](https://github.com/hail-is/hail/pull/16108) | Rounding .9999995 at midnight carries into the next day and preserves the UTC offset. | [Leap day and New Year on two Python versions](https://github.com/SufianTA/regression-runs/actions/runs/53114781252) |
 | [PhysioNet #2958](https://github.com/MIT-LCP/physionet-build/pull/2958) | On January 1, a fixture put the first record one day in the future. The date-only run reproduces HTTP 400 and checks the start and end dates. | [Docker suite](https://github.com/SufianTA/regression-runs/actions/runs/53109949475) |

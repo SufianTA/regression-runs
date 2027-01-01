@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 import subprocess
 import sys
+from xml.etree import ElementTree
 
 
 def run(directory, command, timeout):
@@ -31,6 +32,35 @@ def matches_lines(output, lines, side, rejected=()):
     return True
 
 
+def check_case(directory, case, side):
+    filename, classname, name = case
+    try:
+        report = ElementTree.parse(directory / filename)
+    except (OSError, ElementTree.ParseError, LookupError, ValueError) as exc:
+        print(f"Cannot read {side} JUnit report: {exc}", file=sys.stderr)
+        return False
+    matches = [
+        node for node in report.iter()
+        if node.tag.rsplit("}", 1)[-1] == "testcase"
+        and node.get("classname") == classname and node.get("name") == name
+    ]
+    if len(matches) != 1:
+        print(f"Found {len(matches)} results for {classname}::{name} on the {side}, expected one.",
+              file=sys.stderr)
+        return False
+    if matches[0].get("status", "run").lower() in {"notrun", "disabled", "skipped"}:
+        print(f"{classname}::{name} did not run on the {side}.", file=sys.stderr)
+        return False
+    outcomes = {child.tag.rsplit("}", 1)[-1] for child in matches[0]}
+    outcomes &= {"failure", "skipped", "error"}
+    expected = {"failure"} if side == "baseline" else set()
+    if outcomes != expected:
+        status = ", ".join(sorted(outcomes)) or "pass"
+        print(f"Unexpected {side} result for {classname}::{name}: {status}", file=sys.stderr)
+        return False
+    return True
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     expected = parser.add_mutually_exclusive_group(required=True)
@@ -51,6 +81,10 @@ def main(argv=None):
     parser.add_argument(
         "--reject-line", action="append", default=[],
         help="fail if the patch prints this complete line, repeat for multiple lines",
+    )
+    parser.add_argument(
+        "--junit-case", nargs=3, metavar=("FILE", "CLASS", "NAME"),
+        help="require a fresh JUnit report where one named case fails and then passes",
     )
     parser.add_argument("--timeout", default=120, type=int, help="seconds per run")
     parser.add_argument("before", type=Path)
@@ -74,6 +108,24 @@ def main(argv=None):
         parser.error("both working directories must exist")
     if args.before.samefile(args.after):
         parser.error("use two distinct directories")
+    if args.junit_case:
+        filename, classname, name = args.junit_case
+        report = Path(filename)
+        if report.is_absolute() or report.drive or ".." in report.parts or not report.name:
+            parser.error("JUnit report must be relative to each working directory")
+        if not classname.strip() or not name.strip():
+            parser.error("provide a nonblank JUnit classname and test name")
+        for directory in (args.before, args.after):
+            target = directory / report
+            try:
+                local = target.resolve().is_relative_to(directory.resolve())
+            except (OSError, RuntimeError, ValueError) as exc:
+                parser.error(f"invalid JUnit report location: {exc}")
+            if not local:
+                parser.error("JUnit report must stay inside the working directory")
+            if target.exists() or target.is_symlink():
+                print(f"Refusing to reuse an existing JUnit report: {target}", file=sys.stderr)
+                return 1
     try:
         before = run(args.before, args.command, args.timeout)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -87,6 +139,13 @@ def main(argv=None):
         return 1
     if not matches_lines(before.stdout, args.expect_line, "baseline", args.reject_before_line):
         return 1
+    if args.junit_case:
+        if not check_case(args.before, args.junit_case, "baseline"):
+            return 1
+        target = args.after / args.junit_case[0]
+        if target.exists() or target.is_symlink():
+            print("Patch report already exists before the patch run.", file=sys.stderr)
+            return 1
     try:
         after = run(args.after, args.command, args.timeout)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -96,6 +155,8 @@ def main(argv=None):
         print("The command still fails on the patch.", file=sys.stderr)
         return 1
     if not matches_lines(after.stdout, args.require_line, "patch", args.reject_line):
+        return 1
+    if args.junit_case and not check_case(args.after, args.junit_case, "patch"):
         return 1
     print("Reproduced on the baseline. Passed on the patch.")
     return 0
