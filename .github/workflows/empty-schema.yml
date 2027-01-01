@@ -1,0 +1,86 @@
+name: Detect an empty cross-engine comparison
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/empty-schema.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: MIT-LCP/mimic-code
+          ref: ce13daa43868abe47202168072c609c1c93960e7
+          persist-credentials: false
+      - name: Compare synthetic tables via the real CLI
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          source "$RUNNER_TEMP/venv/bin/activate"
+          pip install -q -c requirements-lock.txt numpy pandas psycopg2-binary duckdb sqlglot tqdm pytest
+          export PYTHONPATH="$PWD/src"
+          export PATH="$(pg_config --bindir):$PATH"
+          export PGHOST="$(mktemp -d)" PGDATABASE=postgres
+          export PGDATA="$PGHOST/data"
+          initdb --auth-local=peer --auth-host=reject > /dev/null
+          pg_ctl -o "-k $PGHOST -h ''" -l "$PGHOST/server.log" start
+          trap 'pg_ctl stop -m fast' EXIT
+          pg_config --version
+          cat > "$RUNNER_TEMP/cases.py" <<'PY'
+          import subprocess, sys, tempfile
+          from pathlib import Path
+          import duckdb, psycopg2
+
+          fixed = sys.argv[1] == 'after'
+          print("DuckDB", duckdb.__version__, sys.argv[1])
+          with tempfile.TemporaryDirectory() as temp:
+              db = str(Path(temp) / "test.duckdb")
+              pg = psycopg2.connect("dbname=postgres")
+              pg.autocommit = True
+              with pg.cursor() as cur, duckdb.connect(db) as dk:
+                  for engine in (cur, dk):
+                      engine.execute("CREATE SCHEMA IF NOT EXISTS derived")
+                      engine.execute("CREATE SCHEMA IF NOT EXISTS vacant")
+                      engine.execute("CREATE TABLE IF NOT EXISTS derived.sample (n INTEGER)")
+                  cur.execute("TRUNCATE derived.sample")
+                  cur.execute("INSERT INTO derived.sample VALUES (1)")
+                  dk.execute("INSERT INTO derived.sample VALUES (2)")
+
+              def check(schema, code, signature, *options):
+                  result = subprocess.run(
+                      [sys.executable, "-m", "mimic_utils", "compare_concepts",
+                       "--pg", "dbname=postgres", "--duckdb", db,
+                       "--schema", schema, *options], text=True, capture_output=True)
+                  print(schema, options, result.returncode, result.stdout)
+                  assert result.returncode == code and signature in result.stdout, result.stderr
+
+              check("derived", 1, "1 differing cells")
+              for schema in ("dervied", "vacant"):
+                  check(schema, int(fixed), "No tables found" if fixed else "0 matched, 0 failed, 0 skipped")
+              check("derived", 0, "1 skipped", "--ignore", "sample")
+              with duckdb.connect(db) as dk:
+                  dk.execute("UPDATE derived.sample SET n=1")
+              check("derived", 0, "1 matched")
+              with duckdb.connect(db) as dk:
+                  dk.execute("DROP TABLE derived.sample")
+              check("derived", 1, "postgres only")
+              pg.close()
+          PY
+          python "$RUNNER_TEMP/cases.py" before
+          python - <<'PY'
+          from pathlib import Path
+          p = Path('src/mimic_utils/compare_concepts.py')
+          text = p.read_text()
+          line = '    all_tables = sorted(pg_tables | duck_tables)\n'
+          assert text.count(line) == 1
+          p.write_text(text.replace(line, line + '''    if not all_tables:
+                  print(f"No tables found in schema {schema!r} in either database")
+                  return 1
+          '''))
+          PY
+          python "$RUNNER_TEMP/cases.py" after
+          python -m pytest -q tests/test_compare_concepts.py tests/test_transpile.py
