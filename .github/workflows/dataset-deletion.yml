@@ -1,0 +1,38 @@
+name: Dataverse dataset deletion
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/dataset-deletion.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/dataverse-client-python
+          ref: 9a2acbaadd7ba356286e68a0d5e166417681a1e3
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install bleach requests lxml pytest httpretty flake8
+      - name: Check the same five responses on the parent and the patch
+        run: |
+          test "$(git rev-parse HEAD^)" = 5cdaadc2c3882d6fe23d3cb7cef5280fe83ba909
+          git diff --check HEAD^
+          git worktree add --detach ../base HEAD^
+          tests=dataverse/test/test_delete_dataset.py
+          cp "$tests" "../base/$tests"
+          (cd ../base && python -m pytest -q "$tests") > "$RUNNER_TEMP/base.log" 2>&1 && exit 1 || test "$?" = 1
+          cat "$RUNNER_TEMP/base.log"
+          grep -F '3 failed, 2 passed' "$RUNNER_TEMP/base.log"
+          for code in 403 500 202; do
+            grep -F "FAILED $tests::test_delete_dataset_state[$code]" "$RUNNER_TEMP/base.log"
+          done
+          python -m pytest -q "$tests" dataverse/test/test_dataverse.py::TestUtils dataverse/test/test_dataverse.py::TestDataset
+          flake8 dataverse/dataverse.py "$tests"
