@@ -1,0 +1,84 @@
+name: Check how Orla reads a cost response
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/orla-response.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: harvard-cns/orla
+          ref: a7095df8cf440bb52f0611d9e461f1c2adc5a470
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Compare malformed responses against the existing invalid-body cases
+        run: |
+          git apply - <<'PATCH'
+          --- a/internal/costs/costs_test.go
+          +++ b/internal/costs/costs_test.go
+          @@ -6,6 +6,7 @@
+           	"log/slog"
+           	"net/http"
+           	"net/http/httptest"
+          +	"strings"
+           	"sync"
+           	"sync/atomic"
+           	"testing"
+          @@ -191,10 +192,14 @@
+           }
+           
+           func TestPoller_RejectsInvalidBodies(t *testing.T) {
+          +	const price = `{"input_cost_per_mtoken": 1, "output_cost_per_mtoken": 2}`
+           	tests := []struct {
+           		name string
+           		body string
+           	}{
+          +		{name: "second document", body: price + "\n" + price},
+          +		{name: "trailing text", body: price + "incomplete"},
+          +		{name: "oversize", body: price + strings.Repeat(" ", maxResponseBytes-len(price)+1)},
+           		{name: "malformed json", body: `not json`},
+           		{name: "missing output cost", body: `{"input_cost_per_mtoken": 1}`},
+           		{name: "missing input cost", body: `{"output_cost_per_mtoken": 1}`},
+          PATCH
+          rc=0
+          go test ./internal/costs -run '^TestPoller_RejectsInvalidBodies$' -count=1 > "$RUNNER_TEMP/base" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/base"
+          test "$rc" = 1
+          for name in second_document trailing_text oversize; do
+            grep -F "FAIL: TestPoller_RejectsInvalidBodies/$name " "$RUNNER_TEMP/base"
+          done
+          test "$(grep -c 'an invalid body must not install a price' "$RUNNER_TEMP/base")" = 3
+      - name: Compare a bounded single-document read
+        run: |
+          git apply - <<'PATCH'
+          --- a/internal/costs/poller.go
+          +++ b/internal/costs/poller.go
+          @@ -206,7 +206,14 @@
+           		InputCostPerMtoken  *float64 `json:"input_cost_per_mtoken"`
+           		OutputCostPerMtoken *float64 `json:"output_cost_per_mtoken"`
+           	}
+          -	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&body); err != nil {
+          +	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+          +	if err != nil {
+          +		return Price{}, fmt.Errorf("read body: %w", err)
+          +	}
+          +	if len(data) > maxResponseBytes {
+          +		return Price{}, fmt.Errorf("cost response exceeds %d bytes", maxResponseBytes)
+          +	}
+          +	if err := json.Unmarshal(data, &body); err != nil {
+           		return Price{}, fmt.Errorf("decode body: %w", err)
+           	}
+           	if body.InputCostPerMtoken == nil || body.OutputCostPerMtoken == nil {
+          PATCH
+          git diff --check
+          test -z "$(gofmt -l internal/costs)"
+          go test -race ./internal/costs -count=1
