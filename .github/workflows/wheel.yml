@@ -100,7 +100,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test -f dist/regression_runs-0.8.0-py3-none-any.whl
-          gh release create v0.8.0 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Regression runs 0.8.0" \
-            --notes "Use --junit-case-failure to check a different failure message for each test in one run. Tested on Python 3.10 and 3.14 with real pytest reports."
+          test -f dist/regression_runs-0.8.1-py3-none-any.whl
+          gh release create v0.8.1 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Regression runs 0.8.1" \
+            --notes "Reject explicit failed and skipped JUnit outcomes even when the command exits zero. Tested on Python 3.10 and 3.14 with real pytest reports."

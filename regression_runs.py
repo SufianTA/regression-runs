@@ -61,12 +61,18 @@ def check_case(matches, classname, name, side, diagnostic):
         print(f"Found {len(matches)} results for {classname}::{name} on the {side}, expected one.",
               file=sys.stderr)
         return False
-    if matches[0].get("status", "run").lower() in {"notrun", "disabled", "skipped"}:
+    # Some reporters put the outcome on the testcase instead of adding a child.
+    states = {matches[0].get(key, "").strip().lower() for key in ("status", "result")}
+    if states & {"notrun", "disabled", "skipped", "suppressed", "ignored", "pending"}:
         print(f"{classname}::{name} did not run on the {side}.", file=sys.stderr)
         return False
     outcomes = {child.tag.rsplit("}", 1)[-1] for child in matches[0]}
     # A Surefire retry can leave a successful exit code and a failed first attempt.
     if side == "patch":
+        failed = states & {"failed", "failure", "error", "aborted", "cancelled", "canceled"}
+        if failed:
+            print(f"Unexpected patch result for {classname}::{name}: {min(failed)}", file=sys.stderr)
+            return False
         retries = outcomes & {"flakyFailure", "flakyError", "rerunFailure", "rerunError"}
         if retries:
             print(f"{classname}::{name} needed a retry on the patch.", file=sys.stderr)

@@ -8,10 +8,10 @@ A test that passes on both sides of a patch can hide a bug. Run the same command
 
 ## Try it
 
-The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.8.0) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
+The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.8.1) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
 
 ```sh
-python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.8.0/regression_runs-0.8.0-py3-none-any.whl
+python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.8.1/regression_runs-0.8.1-py3-none-any.whl
 ```
 
 Try the following in an empty directory.
@@ -38,7 +38,7 @@ regression-runs --expect 'assert 9 == 10' --expect-exit 1 \
 
 Each checkout must start without `result.xml`. The runner leaves both reports in place for inspection. Move them before repeating the command or choose another relative filename in both flags.
 
-The original report must contain exactly one matching test with a `failure` element. The patched report must contain that same case once, with no `failure`, `error` or `skipped` element. A pass on retry can mask an intermittent failure. The selected patched case also fails the check if its XML contains a Surefire retry marker (`flakyFailure`, `flakyError`, `rerunFailure` or `rerunError`). Retries in unrelated cases do not change the selected result. Parameter IDs are part of the name. Missing, ambiguous and unreadable reports fail the check. The text condition still applies to the whole command output.
+The original report must contain exactly one matching test with a `failure` element. The patched report must contain that same case once, with no `failure`, `error` or `skipped` element. For example, a selected case with <code>status="failed"</code> or <code>result="skipped"</code> is rejected even if it has no child elements and the command exits zero. A pass on retry can mask an intermittent failure. The selected patched case also fails the check if its XML contains a Surefire retry marker (`flakyFailure`, `flakyError`, `rerunFailure` or `rerunError`). Retries in unrelated cases do not change the selected result. Parameter IDs are part of the name. Missing, ambiguous and unreadable reports fail the check. The text condition still applies to the whole command output.
 
 If two tests fail, the expected message can come from the wrong one. Add `--junit-failure 'assert 9 == 10'` alongside `--junit-case` in the example above to require the literal text in that case’s baseline failure message or body. Output from a different test or a separate `system-out` element cannot satisfy this condition.
 
@@ -127,6 +127,7 @@ The links pair each proposed change with a pinned test run. The [combined workfl
 | [MITx StringGrader #378](https://github.com/mitodl/mitx-grading-library/pull/378) | With two alternatives, yesterday passed as yes. Both the student response and the answer key now need a complete match. | [Two failures before, 490 Python tests passing after](https://github.com/SufianTA/regression-runs/actions/runs/53182131755) |
 | [Chronos #14 at ec249067](https://github.com/mitdbg/chronos/pull/14/commits/ec249067fea46573a45166552c4e8802b2fe6549) | After the author removed persistent mode, the CLI returned the original bytes for all six inputs, including `1e400`, whitespace and an empty file. The test uses the project's mocked workspace. | [Earlier reproduction](https://github.com/SufianTA/regression-runs/actions/runs/53102839899) and [revised CLI](https://github.com/SufianTA/regression-runs/actions/runs/53182870737) |
 | [FasterPFH at 8b58b118](https://github.com/MIT-SPARK/KISS-Matcher/blob/8b58b118e00c7a5a22448741f8d956d638a44ae2/cpp/kiss_matcher/core/kiss_matcher/FasterPFH.cpp#L110-L119) | The same sparse cloud yields no descriptors on a fresh extractor and one after a dense cloud. Resetting the validity flags restores zero. One worker, synthetic points only. | [Reuse test with dense controls](https://github.com/SufianTA/regression-runs/actions/runs/53176520277) |
+| [WFDB #1145](https://github.com/MIT-LCP/wfdb-python/pull/1145) | CSV event times must be finite. Both layouts now identify the offending row and field. | [Eight failures before, 37 CSV tests passing on two pandas versions after](https://github.com/SufianTA/regression-runs/actions/runs/53189659492) |
 | [WFDB #1143](https://github.com/MIT-LCP/wfdb-python/pull/1143) | Numeric event codes 001 and 002 lost their leading zeros. Test both CSV layouts with and without headers in memory and after a file round trip. | [Four cases, two pandas versions and offline suite](https://github.com/SufianTA/regression-runs/actions/runs/53175239404) |
 | [cem #29](https://github.com/IQSS/cem/pull/29) | Grouping absent categories raised the matched count from two to four. With the fix, only grouping the two categories present in the sample increases the count. | [Grouping controls and R package checks](https://github.com/SufianTA/regression-runs/actions/runs/53175613163) |
 | [PowerMCP #185](https://github.com/Power-Agent/PowerMCP/pull/185) | After raising demand from 500 to 2,000 kW, allow one iteration. The failed snapshot still exposed voltages. With the fix, reads resume after a converged retry. | [OpenDSS server and project tests](https://github.com/SufianTA/regression-runs/actions/runs/53168593989) |

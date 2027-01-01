@@ -277,6 +277,26 @@ class JUnitTest(unittest.TestCase):
             with self.subTest(cases=cases):
                 self.assertEqual(self.run_reports(self.failure, f"<testsuite>{cases}</testsuite>"), (1, True))
 
+    def test_explicit_nonpassing_outcome_with_no_child_elements(self):
+        for attrs in ('status="FAILED"', 'result="error"', 'status="run" result="skipped"',
+                      'status="pending"', 'result="suppressed"', 'status=" ignored "'):
+            with self.subTest(attrs=attrs):
+                case = self.passed.replace("/>", f" {attrs}/>")
+                self.assertEqual(self.run_reports(self.failure, case), (1, True))
+
+    def test_skip_attribute_invalidates_a_baseline_failure(self):
+        skipped = self.failure.replace('name="loss"', 'name="loss" result="skipped"')
+        self.assertEqual(self.run_reports(skipped, self.passed), (1, False))
+
+    def test_completed_and_failed_status_with_matching_elements(self):
+        baseline = self.failure.replace('name="loss"', 'name="loss" status="failed"')
+        other = '<testcase classname="Grid" name="other" status="failed"/>'
+        for attrs in ('status="run" result="completed"', 'status="passed"'):
+            with self.subTest(attrs=attrs):
+                case = self.passed.replace("/>", f" {attrs}/>")
+                self.assertEqual(self.run_reports(baseline, f"<testsuite>{other}{case}</testsuite>"),
+                                 (0, True))
+
     def test_passing_on_retry_is_not_a_clean_pass(self):
         for tag in ("flakyFailure", "flakyError", "rerunFailure", "rerunError"):
             with self.subTest(tag=tag):
