@@ -1,0 +1,36 @@
+name: Reproduce the shape of group indexes for balanced samples
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/balanced-groups.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: IQSS/cem
+          ref: 18c9e6080008979350402ebbf36e26e7aa0516f2
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check the documented group indexes on balanced samples
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends r-base-core
+          Rscript - <<'RS'
+          for (f in c("reduce.var", "cem", "cem.main", "cem.match", "cem.summary"))
+            source(file.path("R", paste0(f, ".R")))
+          d <- data.frame(tr = c(0,1,0,1), x = c("a","a","b","b"))
+          m <- cem("tr", d)
+          print(m$group.idx)
+          print(m$group.len)
+          stopifnot(!is.list(m$group.idx), length(m$group.len) == 4)
+          imp <- cem("tr", data=d, datalist=list(d,d))
+          stopifnot(all(vapply(imp, function(x) !is.list(x$group.idx), logical(1))))
+          d$tr <- factor(d$tr, levels=c(0,1,2))
+          print(cem("tr", d)$tab)
+          RS
