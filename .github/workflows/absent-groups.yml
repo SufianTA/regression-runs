@@ -1,0 +1,126 @@
+name: Check categorical grouping when a subset contains no grouped values
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/absent-groups.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: IQSS/cem
+          ref: 700e73bb8eef68fb69d2407854b63d597d709589
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Install R and package dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends r-base r-cran-matchit r-cran-combinat r-cran-randomforest r-cran-testthat r-cran-amelia r-cran-knitr r-cran-rmarkdown r-cran-shiny r-cran-rcmdcheck pandoc
+      - name: Compare the same four units on master and the patch
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/grouping.diff" <<'DIFF'
+          --- a/R/cem.R
+          +++ b/R/cem.R
+          @@ -1,16 +1,18 @@
+           group.var <- function(x, groups){ 
+           	n <- length(x)
+           	tmp <- numeric(n)
+          -	ngr <- length(groups)
+           	all.idx <- NULL
+          -	 for(i in 1:ngr){
+          +	 for(i in seq_along(groups)){
+           	  idx <- which(x %in% groups[[i]])
+           	   if(length(idx)>0){
+           		tmp[idx] <- sprintf("g%.2d",i) 
+           		all.idx <- c(all.idx, idx)
+           	   }
+           	  } 
+          -	  if(length(all.idx)>0 && length(all.idx)<n)
+          +	  # A subset may contain none of the categories in the grouping.
+          +	  if(!length(all.idx))
+          +	   return(factor(x))
+          +	  if(length(all.idx)<n)
+           	   tmp[-all.idx] <- x[-all.idx]
+           	tmp <- factor(tmp)
+           }
+          --- a/R/spacegraph.R
+          +++ b/R/spacegraph.R
+          @@ -1185,27 +1185,6 @@
+           ## These next functions do the random grouping
+           
+           ############################################################3
+          -## From "cem.R" in cegg, this function groups variables
+          -group.var <- function(x, groups){
+          -    n <- length(x)
+          -#    print(str(x))
+          -    tmp <- numeric(n)
+          -    ngr <- length(groups)
+          -    all.idx <- NULL
+          -     for(i in 1:ngr){
+          -      idx <- which(x %in% groups[[i]])
+          -       if(length(idx)>0){
+          -        tmp[idx] <- sprintf("g%.2d",i)
+          -        all.idx <- c(all.idx, idx)
+          -       }
+          -      }
+          -      if(length(all.idx)>0 && length(all.idx)<n)
+          -       tmp[-all.idx] <- x[-all.idx]
+          -    tmp <- factor(tmp)
+          -        return(tmp)
+          -}
+          -
+          -
+           ## This is a modified chunk from the begining of the cem.R code
+           group.data <- function(data,grouping){
+                   gn <- names(grouping)
+          --- a/tests/testthat/test-cem.R
+          +++ b/tests/testthat/test-cem.R
+          @@ -84,6 +84,21 @@
+             expect_true(all(p >= 0 & p <= 1))
+           })
+           
+          +test_that("a grouping absent from a subset leaves other categories distinct", {
+          +  d <- data.frame(tr = c(0, 1, 0, 1), x = c("a", "a", "b", "c"))
+          +  ref <- quiet(cem("tr", d))
+          +  expect_equal(ref$matched, c(TRUE, TRUE, FALSE, FALSE))
+          +  for (groups in list(list(c("d", "e")), list())) {
+          +    m <- quiet(cem("tr", d, grouping = list(x = groups)))
+          +    expect_identical(m$matched, ref$matched)
+          +    expect_equal(m$w, ref$w)
+          +  }
+          +
+          +  # Grouping two categories that are present still creates a second match.
+          +  m <- quiet(cem("tr", d, grouping = list(x = list(c("b", "c")))))
+          +  expect_true(all(m$matched))
+          +})
+          +
+           test_that("balanced treatment groups keep one index vector per group", {
+             d <- data.frame(tr = c(0, 1, 0, 1), x = c("a", "a", "b", "b"))
+             m <- quiet(cem("tr", d))
+          DIFF
+          git apply --check "$RUNNER_TEMP/grouping.diff"
+          git apply --include=tests/testthat/test-cem.R "$RUNNER_TEMP/grouping.diff"
+          cat > "$RUNNER_TEMP/units.R" <<'RS'
+          for (f in list.files("R", pattern="[.]R$", full.names=TRUE)) source(f)
+          d <- data.frame(tr=c(0,1,0,1),x=c("a","a","b","c"))
+          counts <- c(plain=sum(cem("tr",d)$matched),
+                      absent=sum(cem("tr",d,grouping=list(x=list(c("d","e"))))$matched),
+                      present=sum(cem("tr",d,grouping=list(x=list(c("b","c"))))$matched))
+          print(counts)
+          stopifnot(all(counts == c(2,as.integer(commandArgs(TRUE)[1]),4)))
+          RS
+          Rscript "$RUNNER_TEMP/units.R" 4
+          if Rscript -e 'testthat::test_local(filter="^cem$", reporter="summary",stop_on_failure=TRUE)' > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          tail -45 "$RUNNER_TEMP/red"
+          grep -F "a grouping absent" "$RUNNER_TEMP/red"
+          git apply --exclude=tests/testthat/test-cem.R "$RUNNER_TEMP/grouping.diff"
+          git diff --check
+          Rscript "$RUNNER_TEMP/units.R" 2
+          Rscript -e 'testthat::test_local(reporter="summary",stop_on_failure=TRUE)'
+          Rscript -e 'rcmdcheck::rcmdcheck(args=c("--no-manual","--no-build-vignettes"),build_args=c("--no-manual","--no-build-vignettes"),error_on="error")'
