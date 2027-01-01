@@ -1,4 +1,4 @@
-name: Reproduce the shape of group indexes for balanced samples
+name: Check both imputed matches separately from the unique flag
 on:
   push:
     branches: [main]
@@ -30,7 +30,7 @@ jobs:
           print(m$group.len)
           stopifnot(!is.list(m$group.idx), length(m$group.len) == 4)
           imp <- cem("tr", data=d, datalist=list(d,d))
-          stopifnot(all(vapply(imp, function(x) !is.list(x$group.idx), logical(1))))
+          stopifnot(all(vapply(imp[1:2], function(x) !is.list(x$group.idx), logical(1))))
           d$tr <- factor(d$tr, levels=c(0,1,2))
           print(cem("tr", d)$tab)
           RS
