@@ -1,0 +1,189 @@
+name: Verify checkpoint recovery on synthetic batch results
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/rexrank-checkpoint.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: rajpurkarlab/ReXrank
+          ref: 0a18a41e580992ac7cd32a8a9463009654f0d390
+          persist-credentials: false
+          sparse-checkout: example_files
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Use the example imports without downloading a model
+        run: |
+          python -m pip install 'torch==2.6.0' --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install 'transformers==4.53.3' pillow tqdm
+          echo 'HF_HUB_OFFLINE=1' >> "$GITHUB_ENV"
+      - name: Interrupt the parent writer after one byte
+        run: |
+          cd example_files
+          cat > test_checkpoint.py <<'TEST'
+          import json
+          import unittest
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from unittest.mock import Mock, patch
+
+          from medgemma_inference import MedGemmaMCQInference
+
+
+          class CheckpointTest(unittest.TestCase):
+              def setUp(self):
+                  directory = TemporaryDirectory()
+                  self.addCleanup(directory.cleanup)
+                  self.path = Path(directory.name) / "results.json"
+                  self.old = '{"first": {"answer": "A"}}'
+                  self.path.write_text(self.old)
+                  self.runner = MedGemmaMCQInference.__new__(MedGemmaMCQInference)
+                  self.runner.process_single_case = Mock(return_value={"answer": "B"})
+
+              def test_interrupted_write_leaves_previous_checkpoint_intact(self):
+                  def interrupt(results, stream, **kwargs):
+                      stream.write("{")
+                      raise KeyboardInterrupt
+
+                  with patch("medgemma_inference.json.dump", side_effect=interrupt):
+                      with self.assertRaises(KeyboardInterrupt):
+                          self.runner.process_batch({"second": {}}, output_file=self.path)
+                  self.assertEqual(self.path.read_text(), self.old)
+                  self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+              def test_damaged_checkpoint_is_not_overwritten(self):
+                  self.path.write_text('{"first":')
+                  with self.assertRaises(json.JSONDecodeError):
+                      self.runner.process_batch({"second": {}}, output_file=self.path)
+                  self.runner.process_single_case.assert_not_called()
+                  self.assertEqual(self.path.read_text(), '{"first":')
+
+              def test_write_error_is_not_saved_as_case_error(self):
+                  with patch("medgemma_inference.json.dump", side_effect=OSError("disk full")) as dump:
+                      with self.assertRaisesRegex(OSError, "disk full"):
+                          self.runner.process_batch({"second": {}}, output_file=self.path)
+                  self.assertEqual(dump.call_count, 1)
+                  self.assertEqual(self.path.read_text(), self.old)
+
+              def test_resume_preserves_successes_and_records_case_errors(self):
+                  self.runner.process_single_case.side_effect = [{"answer": "B"}, ValueError("bad input")]
+                  result = self.runner.process_batch({"first": {}, "second": {}, "third": {}}, output_file=self.path)
+                  self.assertEqual(self.runner.process_single_case.call_count, 2)
+                  self.assertEqual(result, {"first": {"answer": "A"}, "second": {"answer": "B"},
+                                            "third": {"error": "bad input"}})
+                  self.assertEqual(json.loads(self.path.read_text()), result)
+          TEST
+          rc=0
+          python -m unittest -v test_checkpoint >before.txt 2>&1 || rc=$?
+          cat before.txt
+          test "$rc" = 1
+          grep -F 'FAILED (failures=3)' before.txt
+          grep -F 'JSONDecodeError not raised' before.txt
+          grep -F '2 != 1' before.txt
+          grep -F 'FAIL: test_interrupted_write' before.txt
+      - name: Exercise recovery and resume on the patched writer
+        run: |
+          git apply - <<'PATCH'
+          --- a/example_files/medgemma_inference.py
+          +++ b/example_files/medgemma_inference.py
+          @@ -3,8 +3,21 @@
+           from transformers import AutoModelForImageTextToText, AutoProcessor
+           from PIL import Image
+           from pathlib import Path
+          +from tempfile import NamedTemporaryFile
+           from tqdm import tqdm
+           import os
+          +
+          +def _save_checkpoint(results, output_file):
+          +    # Keep the previous checkpoint until the new file has been fully written and closed.
+          +    target = Path(output_file)
+          +    tmp = NamedTemporaryFile(mode="w", dir=target.parent, delete=False)
+          +    try:
+          +        with tmp:
+          +            json.dump(results, tmp, indent=2)
+          +        os.replace(tmp.name, target)
+          +    finally:
+          +        Path(tmp.name).unlink(missing_ok=True)
+          +
+ 
+           class MedGemmaMCQInference:
+               def __init__(self, model_name="google/medgemma-4b-it", device="cuda"):
+          @@ -165,45 +178,29 @@
+                   Returns:
+                       dict: Results for all cases
+                   """
+          -        # Load existing results if available
+                   results = {}
+                   if os.path.exists(output_file):
+          -            try:
+          -                with open(output_file, 'r') as f:
+          -                    results = json.load(f)
+          -                print(f"Loaded {len(results)} existing results from {output_file}")
+          -            except json.JSONDecodeError:
+          -                print(f"Error loading existing results from {output_file}, starting fresh")
+          -
+          -        # Create progress bar
+          -        pbar = tqdm(total=len(json_data), desc="Processing cases with MedGemma")
+          -        # Update progress bar based on existing results
+          -        pbar.update(len(results))
+          -
+          -        # Process remaining cases
+          -        for case_id, case_data in json_data.items():
+          -            # Skip if already processed
+          -            if case_id in results:
+          -                continue
+          -
+          -            try:
+          -                results[case_id] = self.process_single_case(case_data, base_path)
+          -                
+          -                # Save results after each successful case (checkpointing)
+          -                with open(output_file, 'w') as f:
+          -                    json.dump(results, f, indent=2)
+          -                    
+          -            except Exception as e:
+          -                results[case_id] = {"error": str(e)}
+          -                print(f"Error processing case {case_id}: {e}")
+          -                
+          -                # Also save on error
+          -                with open(output_file, 'w') as f:
+          -                    json.dump(results, f, indent=2)
+          -            
+          -            pbar.update(1)
+          -
+          -        pbar.close()
+          +            # Do not overwrite a damaged checkpoint with a fresh batch.
+          +            with open(output_file, 'r') as f:
+          +                results = json.load(f)
+          +            print(f"Loaded {len(results)} existing results from {output_file}")
+          +
+          +        with tqdm(total=len(json_data), desc="Processing cases with MedGemma") as pbar:
+          +            pbar.update(len(results))
+          +            for case_id, case_data in json_data.items():
+          +                if case_id in results:
+          +                    continue
+          +
+          +                try:
+          +                    results[case_id] = self.process_single_case(case_data, base_path)
+          +                except Exception as e:
+          +                    results[case_id] = {"error": str(e)}
+          +                    print(f"Error processing case {case_id}: {e}")
+          +
+          +                # A write failure should stop the batch, not become a case result.
+          +                _save_checkpoint(results, output_file)
+          +                pbar.update(1)
+          +
+                   print(f"Processing complete. Processed {len(results)} cases.")
+                   return results
+ 
+          PATCH
+          git diff --check
+          cd example_files
+          python -m unittest -v test_checkpoint
