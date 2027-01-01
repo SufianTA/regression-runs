@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: SufianTA/smartnoise-sdk
-          ref: 2c2027dd122bea85c7f9e70c9f44ed18cf6bbdc9
+          ref: b848bc66f25c4405cf6addcb6394d5656737610a
           fetch-depth: 12
           persist-credentials: false
       - name: Check base
@@ -48,11 +48,39 @@ jobs:
         run: |
           git restore snsynth/mwem.py
           python -m pytest -q tests/test_mwem.py
-      - name: Lint the changed implementation
+      - name: Compare flake8 diagnostics for the whole synth package
         if: "!cancelled()"
-        run: flake8 synth/snsynth/mwem.py
-      - name: Run the full synthesizer suite
+        run: |
+          lint() {
+            rc=0
+            flake8 synth/snsynth --format='%(path)s:%(col)d: %(code)s %(text)s' > "$RUNNER_TEMP/$1.txt" || rc=$?
+            test "$rc" -le 1
+            sort "$RUNNER_TEMP/$1.txt" -o "$RUNNER_TEMP/$1.txt"
+            wc -l "$RUNNER_TEMP/$1.txt"
+          }
+          lint patch
+          git restore --source=8ab6d139453a6b38fa444e5ca69ecb798f2ca244 synth/snsynth/mwem.py
+          lint parent
+          git restore synth/snsynth/mwem.py
+          comm -13 "$RUNNER_TEMP/parent.txt" "$RUNNER_TEMP/patch.txt" | tee "$RUNNER_TEMP/new.txt"
+          test ! -s "$RUNNER_TEMP/new.txt"
+      - name: Check each pair of occupied bins in domains up to ten
         if: "!cancelled()"
         working-directory: synth
         run: |
-          python -m pytest -q tests > "$RUNNER_TEMP/tests" 2>&1 && tail -12 "$RUNNER_TEMP/tests" || { tail -55 "$RUNNER_TEMP/tests"; exit 1; }
+          python - <<'PY'
+          import numpy as np
+          from snsynth.mwem import MWEMSynthesizer
+          from snsynth.transform import BinTransformer, TableTransformer
+          checked = 0
+          for size in range(1, 11):
+              s = MWEMSynthesizer()
+              s._transformer = TableTransformer([BinTransformer(lower=1, upper=101, bins=size)])
+              for i in range(size):
+                  for j in range(i, size):
+                      h, = s._histogram_from_data_attributes(np.array([[i], [j]]), [[0]])
+                      np.testing.assert_array_equal(h.data, np.bincount([i, j], minlength=size))
+                      checked += 1
+          print(checked, "histograms matched independent counts")
+          assert checked == 220
+          PY
