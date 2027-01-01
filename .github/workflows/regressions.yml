@@ -22,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {"project":"perma","patch":"f4eb004542fa3a14d4067a264409483ae6df2ee7","parent":"40d980457c18011050f1ae2b1644972cf309639b","source":"perma_web/static/js/single-link.module.js","expect":"to be greater than","deps":"Django>=5.2,<6","check":"npm --prefix perma_web test -- spec/vitest/single.link.status.spec.js"}
+          - {"project":"perma","patch":"b67bf31089d7fcf353db310cb25c983a2a4a4bfe","parent":"40d980457c18011050f1ae2b1644972cf309639b","source":"perma_web/static/js/single-link.module.js","expect":"to be greater than","deps":"Django>=5.2,<6","check":"npm --prefix perma_web test -- spec/vitest/single.link.status.spec.js"}
     name: ${{ matrix.project }}
     steps:
       - uses: actions/checkout@v4
