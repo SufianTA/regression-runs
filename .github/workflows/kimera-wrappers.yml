@@ -1,0 +1,73 @@
+name: Verify Kimera wrapper links and launch files
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/kimera-wrappers.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  index:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: MIT-SPARK/Kimera
+          ref: fc33760636068ea0b2dca5e9d7958ee9a03888b1
+          path: before
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: SufianTA/Kimera
+          ref: ddbecf31ca064663cc1cbcffd7330aaabc04e1ac
+          path: updated
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: MIT-SPARK/Kimera-VIO-ROS
+          ref: d13b7b94cf4bc99bf9ed35b09163850463f4ed8d
+          path: ros1
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: MIT-SPARK/Kimera-VIO-ROS2
+          ref: ef4a56b37697568e51fde1b35ef657da0a263541
+          path: default2
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: MIT-SPARK/Kimera-VIO-ROS2
+          ref: 7b2d388707ef6758705b1a9d580a247eef0ba1d4
+          path: rosdraft
+          persist-credentials: false
+      - name: Check the index against the two wrapper packages
+        run: |
+          set -euo pipefail
+          test ! -e default2/kimera_vio_ros/package.xml
+          test -f ros1/launch/kimera_vio_ros.launch
+          cat > compare.py <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          import re,sys
+          text=Path(sys.argv[1]).read_text()
+          def parse(path):return ET.parse(path).getroot()
+          for path,tool in [('ros1','catkin'),('rosdraft/kimera_vio_ros','ament_cmake')]:
+           p=parse(path+'/package.xml')
+           assert p.findtext('name')=='kimera_vio_ros'
+           assert tool in [t.text for t in p.findall('buildtool_depend')]
+          print('Verified both package names and build tools')
+          r1=parse('ros1/launch/kimera_vio_ros_euroc.launch')
+          assert any('kimera_vio_ros.launch' in x.get('file') for x in r1.iter('include'))
+          r2=parse('rosdraft/kimera_vio_ros/launch/kimera_vio_ros.launch.xml')
+          assert any(x.get('pkg')=='kimera_vio_ros' and x.get('exec')=='stereo_vio_node' for x in r2.iter('node'))
+          print('Verified EuRoC include and stereo_vio_node')
+          links=re.findall(r'\]\((https://github.com/MIT-SPARK/[^)]+)\)',text)
+          expected={'https://github.com/MIT-SPARK/Kimera-VIO-ROS'+x for x in ('','2/pull/5','2/issues/6#issuecomment-620403629','2/issues/7')}
+          print('Wrapper and status links:',len(expected.intersection(links)),'of 4')
+          assert expected.issubset(links)
+          PY
+          if python compare.py before/README.md > result 2>&1; then exit 1; fi
+          cat result
+          grep -F 'Wrapper and status links: 0 of 4' result
+          python compare.py updated/README.md

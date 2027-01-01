@@ -13,52 +13,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: mims-harvard/PrimeKG
-          ref: 32a3818cf7ff981081c4887c20b2f733ad6ec0a6
+          repository: SufianTA/PrimeKG
+          ref: 40a6b4add97867ceb9b3afe0fc532ac56814c743
           persist-credentials: false
       - name: Compare the README install with the processing environment on Ubuntu 22.04
         run: |
           set -euo pipefail
-          cat > requirements-processing.txt <<'END'
-          # Python 3.10, datasets/processing_scripts (no notebook or graph rendering extras)
-          beautifulsoup4
-          goatools==1.4.12
-          lxml
-          numpy>=1.21.5,<2
-          pandas==1.4.2
-          END
-          cat > check_processing.py <<'END'
-          """Run from the repository root without downloading any datasets."""
-          from io import StringIO
-          from pathlib import Path
-          from tempfile import TemporaryDirectory
-
-          import pandas as pd
-          from bs4 import BeautifulSoup
-          from goatools.anno.genetogo_reader import Gene2GoReader
-          from goatools.obo_parser import GODag
-
-          import hpo_obo_parser
-          import mondo_obo_parser
-
-
-          def main():
-              frame = pd.read_csv(StringIO("x_type,y_type\na,b\na,disease\n"), low_memory=False)
-              assert frame.query('y_type=="disease"|x_type=="disease"').index.tolist() == [1]
-              assert BeautifulSoup("<root><id>42</id></root>", "xml").id.text == "42"
-
-              with TemporaryDirectory() as directory:
-                  path = Path(directory) / "sample.obo"
-                  for parser, prefix in ((hpo_obo_parser, "HP"), (mondo_obo_parser, "MONDO")):
-                      path.write_text(f"format-version: 1.2\n\n[Term]\nid: {prefix}:0000001\nname: sample\n")
-                      term, = parser.OBOReader(str(path))
-                      assert term.item_id == "0000001" and term.name == "sample"
-              print("CSV, XML and both OBO readers passed")
-
-
-          if __name__ == "__main__":
-              main()
-          END
           docker run --rm -i -v "$PWD:/src:ro" -w /src ubuntu:22.04 bash -se <<'END'
           set -euo pipefail
           export DEBIAN_FRONTEND=noninteractive PIP_DISABLE_PIP_VERSION_CHECK=1
@@ -78,5 +38,5 @@ jobs:
           fi
           python -m pip install -r requirements-processing.txt
           python -m pip check
-          PYTHONPATH=datasets/processing_scripts python check_processing.py
+          PYTHONPATH=datasets/processing_scripts python tests/check_processing.py
           END
