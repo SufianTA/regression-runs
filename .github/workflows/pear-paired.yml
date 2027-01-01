@@ -1,0 +1,39 @@
+name: Distinguish disjoint review IDs from missing benchmark results
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/pear-paired.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/pear
+          ref: 2b4b6de9e00e0ad6800f0114bdc70dff29c14af0
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Compare the same four cases before and after
+        run: |
+          git diff --check HEAD^
+          python -m pip install pytest aiohttp pyyaml
+          PR_TITLE='[eval, tests] fix: distinguish disjoint samples from missing runs' python .github/scripts/pr_title.py
+          git restore --source=HEAD^ -- pear/eval/general.py
+          rc=0
+          python -m pytest -q tests/eval/test_general_evaluation_on_cpu.py -k no_pairs > "$RUNNER_TEMP/before" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/before"
+          test "$rc" = 1
+          grep -F '2 failed, 2 passed' "$RUNNER_TEMP/before"
+          git restore pear/eval/general.py
+          python -m pytest -q tests/eval/test_general_evaluation_on_cpu.py
+      - name: Run project hooks
+        run: |
+          pip install pre-commit --constraint scripts/install/verl/constraints.in
+          pre-commit run --all-files --show-diff-on-failure
