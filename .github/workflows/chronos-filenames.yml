@@ -57,7 +57,7 @@ jobs:
           cat before.txt
           test "$rc" = 1
           grep -F '2 failed, 1 passed' before.txt
-          test "$(grep -c 'DID NOT RAISE' before.txt)" = 2
+          test "$(grep -c '^E .*DID NOT RAISE WorkspaceConfigError' before.txt)" = 2
       - name: Reinstall the fixed package and run the workspace CLI checks
         run: |
           git apply - <<'PATCH'
