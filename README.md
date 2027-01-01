@@ -63,6 +63,7 @@ The links pair each proposed change with a pinned test run. The [combined workfl
 
 | Project | What to look for | Evidence |
 | --- | --- | --- |
+| [Dataverse JS #550](https://github.com/IQSS/dataverse-client-javascript/pull/550) | Read installation or collection downloads. Running the review fixtures first also exposed [a test that assumed exactly seven metadata blocks](https://github.com/SufianTA/regression-runs/actions/runs/53085775019). | [632 unit, 455 integration, 151 functional](https://github.com/SufianTA/regression-runs/actions/runs/53085646853) |
 | [Bag Nabit #6](https://github.com/harvard-lil/bag-nabit/pull/6) | A nested file output failed on both copy and hard link. The full suite has the same nine failures and two errors on both revisions. | [5 path tests on Python 3.11–3.13](https://github.com/SufianTA/regression-runs/actions/runs/53085038439) |
 | [pandapower #3468](https://github.com/e2nIEE/pandapower/pull/3468) | The IEEE 14- and 118-bus imports lost all 15 shunts. Both patched models converge with the full inventories. | [15 devices checked](https://github.com/SufianTA/regression-runs/actions/runs/53081139038/job/164370906993) |
 | [HEMCO #387](https://github.com/geoschem/HEMCO/pull/387) | At 3.7°W a 60-minute offset selected UTC−1. An explicit units setting selects UTC+1. | [10 clock cases](https://github.com/SufianTA/regression-runs/actions/runs/53081711369/job/164372758611) |
