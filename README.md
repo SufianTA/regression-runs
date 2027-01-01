@@ -102,6 +102,7 @@ The links pair each proposed change with a pinned test run. The [combined workfl
 
 | Project | What to look for | Evidence |
 | --- | --- | --- |
+| [MIT xPRO #4341](https://github.com/mitodl/mitxpro/pull/4341) | Interrupt enrollment after the first database write. Retry the same order with a stub gateway and check for one enrollment and one receipt. | [PostgreSQL regression and 447 ecommerce tests](https://github.com/SufianTA/regression-runs/actions/runs/53139667844) |
 | [Kimera-VIO #262](https://github.com/MIT-SPARK/Kimera-VIO/pull/262) | Pass display flags and an output path containing a space after `--`. Compare the exact arguments received by a stand-in executable. | [Launcher test and pinned hook](https://github.com/SufianTA/regression-runs/actions/runs/53133371515) |
 | [How2AI #3](https://github.com/MIT-MI/how2ai-course/pull/3) | Open the schedule and projects in each semester. Follow the header links and compare their destinations with that semester’s homepage. | [Jekyll build and navigation checks](https://github.com/SufianTA/regression-runs/actions/runs/53127402083) |
 | [ReXrank #27](https://github.com/rajpurkarlab/ReXrank/pull/27) | Interrupt a checkpoint write, then verify that the previous batch is still readable. The tests use synthetic inputs and stubbed inference. | [Four checkpoint tests](https://github.com/SufianTA/regression-runs/actions/runs/53127158944) |
