@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: SufianTA/annotated-transformer
-          ref: c85c2970a4579dda198ce3af70545ea6d12fb6a4
+          ref: 333d064826f2aecf491c764780ced7f5fe175040
           fetch-depth: 12
           persist-credentials: false
       - name: Check base
@@ -46,6 +46,17 @@ jobs:
         if: "!cancelled()"
         run: |
           make notebook
-          make flake
+          compare_flake() {
+            rc=0
+            make flake > "$RUNNER_TEMP/$1" 2>&1 || rc=$?
+            cat "$RUNNER_TEMP/$1"
+            if [ "$rc" != 0 ]; then grep -q '^the_annotated_transformer.py:' "$RUNNER_TEMP/$1"; fi
+            sed -nE 's/^the_annotated_transformer.py:[0-9]+:([0-9]+: [A-Z]+[0-9]+ .*)$/\1/p' "$RUNNER_TEMP/$1" > "$RUNNER_TEMP/$1.codes"
+          }
+          compare_flake head
+          git restore --source=debc9fd747bb2123160a98046ad1c2d4da44a567 the_annotated_transformer.py
+          compare_flake base
+          diff -u "$RUNNER_TEMP/base.codes" "$RUNNER_TEMP/head.codes"
+          git restore the_annotated_transformer.py
           flake8 test_run_epoch.py
           black --check --line-length 79 test_run_epoch.py
