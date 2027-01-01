@@ -1,0 +1,81 @@
+name: Preserve equals signs inside nested CLI values
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/nested-args.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cli:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: broadinstitute/picard
+          ref: 40c3e2b56197bc581008f0bebb66ce81a55671e3
+          persist-credentials: false
+      - name: Compare the translator under Java 17
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          git apply - <<'DIFF'
+          --- a/src/test/java/picard/cmdline/PicardCommandLineTest.java
+          +++ b/src/test/java/picard/cmdline/PicardCommandLineTest.java
+          @@ -84,6 +84,17 @@
+                       });
+               }
+           
+          +    @Test
+          +    public void testPreserveEqualsInExtraArgumentValue() {
+          +        final String[] args = {
+          +                "EXTRA_ARGUMENT=ExampleProgram::OUTPUT=run=1/part=2.txt",
+          +                "EXTRA_ARGUMENT=ExampleProgram::WIDTH=200"
+          +        };
+          +        Assert.assertEquals(CommandLineSyntaxTranslater.convertPicardStyleToPosixStyle(args),
+          +                new String[]{"-EXTRA_ARGUMENT", "ExampleProgram::--OUTPUT run=1/part=2.txt",
+          +                             "-EXTRA_ARGUMENT", "ExampleProgram::--WIDTH 200"});
+          +    }
+          +
+               @DataProvider(name="isLegacyPicardStyleTests")
+               public final Object[][] getIsLegacyPicardStyle() {
+                   return new Object[][] {
+          DIFF
+          cls=picard.cmdline.PicardCommandLineTest
+          if bash gradlew --console=plain barclayTest --tests "$cls.testPreserveEqualsInExtraArgumentValue"; then
+            echo 'Expected a baseline failure'
+            exit 1
+          fi
+          python3 - <<'PY'
+          from xml.etree import ElementTree as ET
+          cases = ET.parse("build/test-results/barclayTest/TEST-picard.cmdline.PicardCommandLineTest.xml").findall('testcase')
+          assert len(cases) == 1 and cases[0].get('name').startswith('testPreserveEqualsInExtraArgumentValue')
+          error = cases[0].find('failure').get('message')
+          print(error)
+          assert 'run 1/part 2.txt' in error and 'run=1/part=2.txt' in error
+          PY
+          git apply - <<'DIFF'
+          --- a/src/main/java/picard/cmdline/CommandLineSyntaxTranslater.java
+          +++ b/src/main/java/picard/cmdline/CommandLineSyntaxTranslater.java
+          @@ -51,7 +51,7 @@
+                               if (splitArgPair[0].equals("EXTRA_ARGUMENT")) {
+                                   splitArgPair[1] = splitArgPair[1]
+                                           .replace("::", "::" + BARCLAY_LONG_OPTION_PREFIX)
+          -                                .replace(LEGACY_VALUE_SEPARATOR, " ");
+          +                                .replaceFirst(LEGACY_VALUE_SEPARATOR, " ");
+                               }
+                               // it doesn't matter whether we use the short short name token ("-") or the long name token
+                               // ("--"), so just treat everything as if it were a short name, since the CLP will accept either
+          DIFF
+          git diff --check
+          bash gradlew --console=plain barclayTest --tests "$cls" test --tests "$cls"
+          python3 - <<'PY'
+          from xml.etree import ElementTree as ET
+          for kind in ['barclayTest','test']:
+              suite = ET.parse(f'build/test-results/{kind}/TEST-picard.cmdline.PicardCommandLineTest.xml').getroot()
+              print(kind, suite.attrib)
+              assert all(suite.get(key)=='0' for key in ('skipped','failures','errors'))
+              assert any(c.get('name').startswith('testPreserveEqualsInExtraArgumentValue') for c in suite.findall('testcase'))
+          PY
