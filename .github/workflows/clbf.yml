@@ -27,6 +27,7 @@ jobs:
       - name: Install the CPU build of the project's PyTorch version
         run: |
           python -m pip install -q 'numpy<2' pytest tqdm 'flake8==3.9.2' 'torch==1.9.1+cpu' --find-links https://download.pytorch.org/whl/cpu/torch_stable.html
+          python -m pip install -q 'numpy<2' matplotlib scipy 'casadi<3.8' tensorboard 'setuptools<70'
           python -c "import torch; print(torch.__version__)"
       - name: Reproduce the out-of-bounds controls
         run: |
