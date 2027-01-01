@@ -1,0 +1,52 @@
+name: Compare quoted templates and bound values on PostgreSQL 16
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/quoted-templates.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: konstde00/chronos
+          ref: a603da3b24ab37c9a4a52caa1eccc2c48c006eae
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Check named query parameters alongside quoted format strings
+        run: |
+          python -m pip install 'psycopg[binary]>=3.2,<4'
+          docker run -d --name testdb -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:55434:5432 postgres:16-alpine
+          for attempt in {1..30}; do
+            docker exec testdb pg_isready -h 127.0.0.1 -U postgres && break
+            sleep 1
+          done
+          cd packages/chronos-core/src/chronos_core/branching
+          python - <<'PY'
+          import psycopg
+          import sql_adapters
+          from sql_adapters import PostgresDatabaseAdapter
+          with psycopg.connect("host=127.0.0.1 port=55434 dbname=postgres user=postgres") as conn:
+              print("Python adapter only", sql_adapters.__file__, psycopg.__version__, conn.info.server_version)
+              db = PostgresDatabaseAdapter(conn)
+              assert db.execute("SELECT :a AS a WHERE 'status' LIKE '%status%'", {"a": 1}).fetchone() == {"a": 1}
+              query = "SELECT :a AS a, '%(name)s' AS template"
+              expected = {"a": 1, "template": "%(name)s"}
+              assert db.execute("SELECT 1 AS a, '%(name)s' AS template").fetchone() == expected
+              try:
+                  actual = db.execute(query, {"a": 1}).fetchone()
+              except psycopg.ProgrammingError as exc:
+                  print(type(exc).__name__, exc)
+                  assert "name" in str(exc) and "missing" in str(exc)
+              else:
+                  raise AssertionError(actual)
+              assert db.execute("SELECT :a AS a, :template AS template", expected).fetchone() == expected
+              print("Both controls passed. Quoted placeholder reproduced the missing parameter.")
+          PY
