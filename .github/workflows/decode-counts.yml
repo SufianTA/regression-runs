@@ -1,0 +1,40 @@
+name: Check each simulated completion against the requested batch length
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/decode-counts.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/hpc-agentic-recipes
+          ref: 8d19cb2aaf4ba6a6eb3f53acd64cbdad5b796619
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Check patch and install dependencies
+        run: |
+          test "$(git rev-parse HEAD^)" = 0db63695cc2efd91c221620937924f25d313d73e
+          git diff --check HEAD^ HEAD
+          python -m compileall -q common/tools
+      - name: Run the new test against the original code
+        run: |
+          git restore --source=HEAD^ -- common/tools/bench.py
+          status=0
+          python -m unittest discover -s common/tools -p test_bench.py -v > "$RUNNER_TEMP/before" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/before"
+          test "$status" = 1
+          grep -F "RuntimeError not raised" "$RUNNER_TEMP/before"
+          git restore -- common/tools/bench.py
+      - name: Verify the fix
+        run: |
+          python -m unittest discover -s common/tools -p test_bench.py -v
+          python common/tools/bench.py --help
