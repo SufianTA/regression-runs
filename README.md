@@ -74,6 +74,7 @@ The links pair each proposed change with a pinned test run. The [combined workfl
 
 | Project | What to look for | Evidence |
 | --- | --- | --- |
+| [MITgcm #1079](https://github.com/MITgcm/MITgcm/pull/1079) | The Python package listed `restore_MNC_keys` but did not import it. Both the documented example and wildcard imports now work outside the checkout. | [Two wheel installs](https://github.com/SufianTA/regression-runs/actions/runs/53104015234) |
 | [UpSetR #287](https://github.com/hms-dbmi/UpSetR/pull/287) | Factor labels 2, 1 and 0 produce six rows on the parent and three on the patch. The new test checks the exact memberships and rejects fractional counts. Both package checks have the same two vignette warnings. | [R package comparison](https://github.com/SufianTA/regression-runs/actions/runs/53103033689) |
 | [Hydra #265](https://github.com/MIT-SPARK/Hydra/pull/265) | Install the evaluation wheel outside the checkout. The original CLI cannot load its commands. The patched CLI reports 2 ms for objects and 1 ms for rooms on a one-frame log. | [Wheel and hooks](https://github.com/SufianTA/regression-runs/actions/runs/53097842273) |
 | [PEAR #53](https://github.com/mit-han-lab/pear/pull/53) | When two runs have disjoint sample IDs, the report now distinguishes that case from a missing run. Two failures on the parent, 17 tests passing on the patch. | [CPU tests and hooks](https://github.com/SufianTA/regression-runs/actions/runs/53096769808) |
