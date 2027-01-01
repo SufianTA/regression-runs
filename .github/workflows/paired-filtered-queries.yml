@@ -1,0 +1,40 @@
+name: Compare filtered benchmark query sequences before reporting speedups
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/paired-filtered-queries.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/pgvectorfast
+          ref: 87ac3c51c3456f2a5e47d99153c5b0aee8d45b6c
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Check patch and install dependencies
+        run: |
+          test "$(git rev-parse HEAD^)" = 240b5a77f96d4775865d7aeca6d85c1fa7d5496e
+          git diff --check HEAD^ HEAD
+          python --version
+      - name: Run the new test against the original code
+        run: |
+          git restore --source=HEAD^ -- bench/filtered/summarize.py
+          status=0
+          python -m unittest discover -s bench/filtered -p test_summarize.py -v > "$RUNNER_TEMP/before" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/before"
+          test "$status" = 1
+          grep -F "AssertionError: 0 == 0" "$RUNNER_TEMP/before"
+          git restore -- bench/filtered/summarize.py
+      - name: Verify the fix
+        run: |
+          python -m unittest discover -s bench/filtered -p test_summarize.py -v
+          python -m compileall -q bench/filtered
