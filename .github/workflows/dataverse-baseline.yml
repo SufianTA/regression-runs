@@ -8,6 +8,17 @@ permissions:
   contents: read
 jobs:
   check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - repo: IQSS/dataverse-client-javascript
+            sha: 05519a06c05c8daebfd6effd11810a655804736b
+            side: baseline
+          - repo: SufianTA/dataverse-client-javascript
+            sha: c4aa82ca59f9e4d288c2a633bc74fba3bceaf5fc
+            side: patch
+    name: ${{ matrix.side }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -15,20 +26,25 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          repository: IQSS/dataverse-client-javascript
-          ref: 05519a06c05c8daebfd6effd11810a655804736b
+          repository: ${{ matrix.repo }}
+          ref: ${{ matrix.sha }}
           fetch-depth: 12
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: 22
       - run: npm ci
-      - name: Check metadata fixture on unchanged develop
+      - name: Run review fixtures before checking installed blocks
         run: |
           rc=0
-          npm run test:integration -- --runInBand test/integration/metadataBlocks/MetadataBlocksRepository.test.ts > "$RUNNER_TEMP/metadata.log" 2>&1 || rc=$?
-          echo "Unmodified suite exit status $rc"
+          npm run test:integration -- --runInBand --no-cache test/integration/datasets/DatasetsRepository.test.ts test/integration/metadataBlocks/MetadataBlocksRepository.test.ts -t 'getDatasetReviews use case|getAllMetadataBlocks' > "$RUNNER_TEMP/metadata.log" 2>&1 || rc=$?
+          echo "Selected suite exit status $rc"
           grep -E '^(PASS |FAIL |Test Suites:|Tests:|Time:|  ● | *Expected:| *Received:|Error:)' "$RUNNER_TEMP/metadata.log" | cut -c1-155
+          grep '^PASS test/integration/datasets/DatasetsRepository.test.ts' "$RUNNER_TEMP/metadata.log"
+          if [ "${{ matrix.side }}" = patch ]; then
+            grep '^PASS test/integration/metadataBlocks/MetadataBlocksRepository.test.ts' "$RUNNER_TEMP/metadata.log"
+            exit "$rc"
+          fi
           test "$rc" = 1
           grep -F 'MetadataBlocksRepository › getAllMetadataBlocks › should return all metadata blocks' "$RUNNER_TEMP/metadata.log"
           grep -F 'Expected: 7' "$RUNNER_TEMP/metadata.log"
