@@ -22,7 +22,7 @@ jobs:
           cat > requirements-processing.txt <<'END'
           # Python 3.10, datasets/processing_scripts (no notebook or graph rendering extras)
           beautifulsoup4
-          goatools==1.2.3
+          goatools==1.4.12
           lxml
           numpy>=1.21.5,<2
           pandas==1.4.2
@@ -49,10 +49,10 @@ jobs:
 
               with TemporaryDirectory() as directory:
                   path = Path(directory) / "sample.obo"
-                  path.write_text("format-version: 1.2\n\n[Term]\nid: TEST:1\nname: sample\n")
-                  for parser in (hpo_obo_parser, mondo_obo_parser):
+                  for parser, prefix in ((hpo_obo_parser, "HP"), (mondo_obo_parser, "MONDO")):
+                      path.write_text(f"format-version: 1.2\n\n[Term]\nid: {prefix}:0000001\nname: sample\n")
                       term, = parser.OBOReader(str(path))
-                      assert term.item_id == "TEST:1" and term.name == "sample"
+                      assert term.item_id == "0000001" and term.name == "sample"
               print("CSV, XML and both OBO readers passed")
 
 
@@ -74,6 +74,7 @@ jobs:
             echo "The original set resolves. Reassess the pip alternative."
           else
             tail -10 /tmp/before
+            grep -F "No module named 'pkg_resources'" /tmp/before
           fi
           python -m pip install -r requirements-processing.txt
           python -m pip check
