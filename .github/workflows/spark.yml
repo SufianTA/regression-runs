@@ -1,0 +1,51 @@
+name: Spark-DSG regression
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/spark.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: SufianTA/Spark-DSG
+          ref: d479a4403efd774bb47a512c746f9801c8c51c49
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Check base
+        run: |
+          git merge-base --is-ancestor 3c40997e4ae739c56ed3cdd6ef5e882d403d8b64 HEAD
+          git diff --check 3c40997e4ae739c56ed3cdd6ef5e882d403d8b64
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Build Python bindings and check formatting
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 3
+        run: |
+          python -m pip install ruff==0.14.2
+          ruff check --select I python/spark_dsg/io.py python/tests/test_io.py
+          ruff check python/spark_dsg/io.py python/tests/test_io.py
+          ruff format --check python/spark_dsg/io.py python/tests/test_io.py
+          python -m pip install . pytest networkx
+      - name: Reproduce missing layers with the parent reader
+        run: |
+          pkg=$(python -c 'import spark_dsg, pathlib;print(pathlib.Path(spark_dsg.__file__).resolve().parent)')
+          git show 3c40997e4ae739c56ed3cdd6ef5e882d403d8b64:python/spark_dsg/io.py > "$pkg/io.py"
+          rc=0
+          python -m pytest -q python/tests/test_io.py -k sparse > "$RUNNER_TEMP/before" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/before"
+          test "$rc" = 1
+          grep -F 'assert [] == [2, 3, 4]' "$RUNNER_TEMP/before"
+          cp python/spark_dsg/io.py "$pkg/io.py"
+      - name: Check traversal and run the Python suite
+        run: |
+          python -m pytest -q python/tests/test_io.py
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install torch_geometric
+          python -m pytest -q python/tests
