@@ -19,13 +19,17 @@ jobs:
       - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: '2.7'
-          bundler: '2.1.4'
+          bundler: '2.4.22'
       - name: Build both terms and check links against the published homepages
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y libxslt1-dev libxml2-dev
-          bundle config set --local build.nokogiri --use-system-libraries
+          # Nokogiri 1.10.8 declares canonicalize with a conflicting glibc signature.
+          # Only change the runner's bundle, keeping github-pages and Jekyll locked.
+          sed -i 's/   2.1.4$/   2.4.22/' Gemfile.lock
+          echo >> Gemfile
+          echo 'gem "nokogiri", "1.15.7"' >> Gemfile
           bundle install --jobs 4 --retry 2
+          grep -F 'jekyll (3.8.5)' Gemfile.lock
+          grep -F 'github-pages (204)' Gemfile.lock
           mkdir -p _tests
           cat > _tests/navigation.rb <<'RUBY'
           # Run after bundle exec jekyll build --baseurl /how2ai-course
