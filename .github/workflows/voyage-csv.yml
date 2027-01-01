@@ -1,0 +1,131 @@
+name: Verify missing and mismatched CSV records
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/voyage-csv.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: IQSS/voyages
+          ref: b1e4cfe66120161481c2d8d330c3cfbeb9ee56b6
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+      - name: Reproduce on main with synthetic inputs
+        run: |
+          python -m pip install unicodecsv==0.14.1
+          cat > tests/test_csv_check.py <<'PY'
+          """Exercise the import/export checker with synthetic voyage records."""
+          from contextlib import redirect_stdout
+          from io import StringIO
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          import unittest
+          
+          from tools.csv_check import check_tast, print_delta
+          
+          
+          class CsvCheckTests(unittest.TestCase):
+              def report(self, imported, exported):
+                  with TemporaryDirectory() as directory:
+                      source = Path(directory) / "import.csv"
+                      target = Path(directory) / "export.csv"
+                      source.write_text("Voyage_ID,Ship\n" + imported, encoding="utf-8")
+                      target.write_text("VoyageID,Ship\n" + exported, encoding="utf-8")
+                      with redirect_stdout(StringIO()) as output:
+                          delta = check_tast(source, target)
+                          print_delta(delta)
+                      return output.getvalue()
+          
+              def test_report_unpaired_rows_in_either_file(self):
+                  row = "17,Example\n"
+                  self.assertIn("17/<missing>", self.report(row, ""))
+                  self.assertIn("<missing>/17", self.report("", row))
+          
+              def test_report_both_ids_when_they_differ(self):
+                  self.assertIn("17/23", self.report("17,Example\n", "23,Example\n"))
+          
+              def test_field_difference_keeps_the_shared_id(self):
+                  self.assertIn("Voyage id: 17", self.report("17,Example\n", "17,Other\n"))
+                  self.assertNotIn("Check failed!", self.report("17,Example\n", "17,Example\n"))
+          PY
+          test "$(git hash-object tests/test_csv_check.py)" = b6a85146a695dbeded733acff04e64902f43f5db
+          python -m unittest discover -s tests -p test_csv_check.py > "$RUNNER_TEMP/before" 2>&1 && exit 1 || test $? = 1
+          grep "NameError: name 'unicodecsv' is not defined" "$RUNNER_TEMP/before"
+          python - <<'PY'
+          from tools.csv_check import print_delta
+          import contextlib, io
+          a, b = {"voyageid": "17"}, {"voyageid": "23"}
+          for pair in [(a, None), (None, b)]:
+              try:
+                  print_delta(([(pair[0], pair[1], {"__row__": "Missing"})], {}))
+              except TypeError as exc:
+                  print(exc)
+              else:
+                  raise AssertionError("missing row did not reproduce")
+          with contextlib.redirect_stdout(io.StringIO()) as out:
+              print_delta(([(a, b, {})], {}))
+          print(out.getvalue())
+          assert "17/17" in out.getvalue()
+          PY
+      - name: Run all repository tests after the change
+        run: |
+          git apply - <<'DIFF'
+          --- a/tools/csv_check.py
+          +++ b/tools/csv_check.py
+          @@ -1,5 +1,11 @@
+           from __future__ import print_function, unicode_literals
+           
+          +import itertools
+          +import re
+          +
+          +import unicodecsv
+          +
+          +
+           # This tool can be used to verify that CSV data was imported without any loss.
+           # After running the importcsv command, head to the Contribute section and
+           # export CSV files for the datasets (separately for TAST and I-Am). Then the
+          @@ -7,7 +13,8 @@
+           # inconsistency or data loss.
+           
+           def get_csv_data(fpath):
+          -    f = list(open(fpath, "rb"))
+          +    with open(fpath, "rb") as source:
+          +        f = list(source)
+               f[0] = f[0].decode("utf-8").lower().replace("_", "").encode("utf-8")
+               reader = unicodecsv.DictReader(f, encoding="utf-8", delimiter=",")
+               rows = []
+          @@ -157,14 +164,14 @@
+           def print_delta(delta):
+               if len(delta[0]) > 0:
+                   print("Check failed!")
+          -        for item in delta[0]:
+          -            voyage_id = item[0]["voyageid"]
+          -            if item[1]["voyageid"] != voyage_id:
+          -                print("- Voyage id mismatch "
+          -                      f"{voyage_id}/{item[0]['voyageid']}")
+          +        for imported, exported, diffs in delta[0]:
+          +            left = imported["voyageid"] if imported is not None else "<missing>"
+          +            right = exported["voyageid"] if exported is not None else "<missing>"
+          +            if left != right:
+          +                print(f"- Voyage id mismatch {left}/{right}")
+                       else:
+          -                print(f"- Voyage id: {voyage_id}")
+          -            print(str(item[2]))
+          +                print(f"- Voyage id: {left}")
+          +            print(str(diffs))
+               if len(delta[1]) > 0:
+                   print("Warnings:")
+                   for voyage_id, w in list(delta[1].items()):
+          DIFF
+          test "$(git hash-object tools/csv_check.py)" = 1022253f4069bb54c6dc951de74a325311f233a5
+          git diff --check
+          python -m unittest discover -v -s tests
