@@ -2,7 +2,7 @@ name: Regression runs
 on:
   push:
     branches: [main]
-    paths: [verify.py, test_verify.py, spreadsheet.py, .github/workflows/regressions.yml]
+    paths: [verify.py, test_verify.py, spreadsheet.py, check_conversion.py, perma_markup.py, .github/workflows/regressions.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {"project":"pandapower","patch":"32e9363f915c16af0c8e7b0ec05a393d16dbd525","parent":"9860f086ccfa9b3a578b5a7c5c6a536e832fa183","source":"pandapower/converter/pypowsybl/pypowsybl_converter.py","expect":"assert 0 == 1","deps":"./after[converter] pypowsybl==1.18.0 pytest pytest-timeout ruff matplotlib","check":"python -m pytest -q test/converter/test_pypowsybl_shunts.py test/converter/test_from_pypowsybl.py"}
+          - {"project":"pandapower","patch":"86360a8db83193e1a15321fe0265887ee36e9222","parent":"9860f086ccfa9b3a578b5a7c5c6a536e832fa183","source":"pandapower/converter/pypowsybl/pypowsybl_converter.py","expect":"assert 0 == 1","deps":"./after[converter] pypowsybl==1.18.0 pytest pytest-timeout ruff matplotlib","check":"python -m pytest -q test/converter/test_pypowsybl_shunts.py test/converter/test_from_pypowsybl.py"}
     name: ${{ matrix.project }}
     steps:
       - uses: actions/checkout@v4
@@ -80,6 +80,16 @@ jobs:
         run: |
           ruff check pandapower/converter/pypowsybl/{pypowsybl_converter,from_pypowsybl}.py test/converter/test_pypowsybl_shunts.py
           ruff format --check --diff pandapower/converter/pypowsybl/{pypowsybl_converter,from_pypowsybl}.py test/converter/test_pypowsybl_shunts.py
+      - uses: actions/checkout@v4
+        if: matrix.project == 'pandapower'
+        with:
+          repository: SufianTA/grid-shunt-check
+          ref: 101749e6da291e025aad2f47e65f4c1f33819457
+          path: audit
+          persist-credentials: false
+      - name: Audit actual device inventories and solved reactive power on IEEE 14 and 118
+        if: matrix.project == 'pandapower'
+        run: python verify.py --expect 'Inventory mismatch' before after -- env PYTHONPATH=.:../audit python ../check_conversion.py
       - name: Check release notes CLI style
         if: matrix.project == 'release-script'
         working-directory: after
