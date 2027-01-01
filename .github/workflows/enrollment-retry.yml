@@ -1,0 +1,210 @@
+name: Verify CyberSource enrollment rollback and retry
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/enrollment-retry.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  orders:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 16
+    services:
+      db:
+        image: postgres:18.7@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+        # Health checks to wait until postgres has started
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres # pragma: allowlist secret
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+
+      redis:
+        image: redis:8.6.3@sha256:4d25e2fe601f7ffaeb4437cb6ced3518bc36edf34ebe98863c80836943d94529
+        ports:
+          - 6379:6379
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mitodl/mitxpro
+          ref: 5cc7ae87779c6bb0ae423d45003e11ccb519abfd
+          persist-credentials: false
+
+      - name: Apt update
+        run: sudo apt-get update -y
+
+      - name: Apt install
+        run: xargs sudo apt-get install < Aptfile
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Install Python
+        run: uv python install 3.13
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Reproduce the stuck order and test the retry with a stub gateway
+        run: |
+          set -euo pipefail
+          export MEDIA_ROOT="$(mktemp -d)"
+          git apply --whitespace=error - <<'DIFF'
+          --- a/ecommerce/management/commands/resolve_pending_orders_test.py
+          +++ b/ecommerce/management/commands/resolve_pending_orders_test.py
+          @@ -7,4 +7,6 @@
+           from mitol.payment_gateway.constants import MITOL_PAYMENT_GATEWAY_STRIPE
+
+          +from courses.factories import CourseRunEnrollmentFactory
+          +from courses.models import CourseRunEnrollment
+           from ecommerce.constants import (
+               STRIPE_CHECKOUT_STATUS_CANCELLED,
+          @@ -232,4 +234,46 @@
+               assert replayed["decision"] == "ACCEPT"
+               assert replayed["reason_code"] == "100"
+          +
+          +
+          +def test_cybersource_enrollment_failure_can_be_retried(mocker, cybersource_stuck_order):
+          +    """A partial enrollment must not make a paid order invisible to the next run."""
+          +    order = cybersource_stuck_order
+          +    refno = order.reference_number
+          +    _patch_cybersource(
+          +        mocker,
+          +        [["7883514374536923204011", refno, "2026-09-02"]],
+          +        _library_payload(refno, "100"),
+          +    )
+          +    send_receipt = mocker.patch("ecommerce.api.send_ecommerce_order_receipt")
+          +    sync = mocker.patch("ecommerce.api.sync_hubspot_deal")
+          +
+          +    def enroll(paid_order):
+          +        CourseRunEnrollmentFactory.create(order=paid_order, user=paid_order.purchaser)
+          +        if enroll_items.call_count == 1:
+          +            raise RuntimeError("enrollment interrupted")
+          +
+          +    enroll_items = mocker.patch(
+          +        "ecommerce.api.enroll_user_in_order_items", side_effect=enroll
+          +    )
+          +    enrollments = CourseRunEnrollment.objects.filter(order=order)
+          +
+          +    with pytest.raises(CommandError, match="could not be resolved"):
+          +        call_command(COMMAND, order=refno, commit=True, stderr=StringIO())
+          +
+          +    order.refresh_from_db()
+          +    assert order.status == Order.CREATED
+          +    assert not enrollments.exists()
+          +    assert not order.receipt_set.exists()
+          +    sync.assert_not_called()
+          +    send_receipt.assert_not_called()
+          +
+          +    call_command(COMMAND, order=refno, commit=True)
+          +
+          +    order.refresh_from_db()
+          +    assert order.status == Order.FULFILLED
+          +    assert enrollments.count() == 1
+          +    assert order.receipt_set.count() == 1
+          +    sync.assert_called_once_with(order)
+          +    send_receipt.assert_called_once()
+
+ 
+          DIFF
+          rc=0
+          uv run pytest --no-cov --color=no -q ecommerce/management/commands/resolve_pending_orders_test.py::test_cybersource_enrollment_failure_can_be_retried > "$RUNNER_TEMP/red" 2>&1 || rc=$?
+          tail -70 "$RUNNER_TEMP/red"
+          test "$rc" = 1
+          grep -F "assert 'fulfilled' == 'created'" "$RUNNER_TEMP/red"
+          git apply --whitespace=error - <<'DIFF'
+          --- a/ecommerce/api.py
+          +++ b/ecommerce/api.py
+          @@ -2139,31 +2139,32 @@
+                   request_data (dict): Request data from CyberSource
+               """
+          -    # First, save this information in a receipt
+          -    receipt = Receipt.objects.create(data=request_data)
+          -
+          -    # Link the order with the receipt if we can parse it
+               reference_number = request_data["req_reference_number"]
+               req_bill_to_email = request_data.get("req_bill_to_email")
+               order = Order.objects.get_by_reference_number(reference_number)
+          -    receipt.order = order
+          -    receipt.save()
+          -
+          -    new_order_status = determine_order_status_change(order, request_data["decision"])
+          -    if new_order_status is None:
+          -        # This is a duplicate message, ignore since it's already handled
+          -        return
+          -
+          -    order.status = new_order_status
+          -    order.save()
+          +
+          +    with transaction.atomic():
+          +        # A replay and the merchant POST can arrive together. Recheck the
+          +        # status under the lock before enrolling.
+          +        order = Order.objects.select_for_update().get(id=order.id)
+          +        Receipt.objects.create(data=request_data, order=order)
+          +        new_order_status = determine_order_status_change(
+          +            order, request_data["decision"]
+          +        )
+          +        if new_order_status is None:
+          +            return
+          +
+          +        if new_order_status == Order.FULFILLED:
+          +            # A failed enrollment must leave the order eligible for a retry.
+          +            complete_order(order)
+          +
+          +        order.status = new_order_status
+          +        order.save()
+          +        order.save_and_log(None)
+          +
+               sync_hubspot_deal(order)
+          -
+               if order.status == Order.FULFILLED:
+          -        complete_order(order)
+                   send_ecommerce_order_receipt(
+                       order=order, cyber_source_provided_email=req_bill_to_email
+                   )
+          -
+          -    # Save to log everything to an audit table including enrollments created in complete_order
+          -    order.save_and_log(None)
+
+ 
+          DIFF
+          git diff --check
+          uvx ruff@0.17.6 check ecommerce/api.py ecommerce/management/commands/resolve_pending_orders_test.py
+          uvx ruff@0.17.6 format --check ecommerce/api.py ecommerce/management/commands/resolve_pending_orders_test.py
+          uv run pytest --no-cov --color=no -q ecommerce/management/commands/resolve_pending_orders_test.py ecommerce/views_test.py::test_order_fulfilled ecommerce/views_test.py::test_missing_fields
+          uv run pytest --no-cov --color=no -q -n 2 ecommerce
+        env:
+          DEBUG: False
+          NODE_ENV: "production"
+          CELERY_TASK_ALWAYS_EAGER: "True"
+          CELERY_BROKER_URL: redis://localhost:6379/4
+          CELERY_RESULT_BACKEND: redis://localhost:6379/4
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres # pragma: allowlist secret
+          WEBPACK_DISABLE_LOADER_STATS: "True"
+          EXTERNAL_COURSE_SYNC_API_KEY: fake_external_course_sync_api_key # pragma: allowlist secret
+          MAILGUN_KEY: fake_mailgun_key
+          MAILGUN_SENDER_DOMAIN: other.fake.site
+          MITOL_DIGITAL_CREDENTIALS_VERIFY_SERVICE_BASE_URL: http://localhost:5000
+          MITOL_DIGITAL_CREDENTIALS_HMAC_SECRET: fake.hmac.secret # pragma: allowlist secret
+          MITOL_HUBSPOT_API_PRIVATE_TOKEN: test-token
+          MITXPRO_ADMIN_EMAIL: example@localhost
+          MITXPRO_BASE_URL: http://localhost:8053
+          MITXPRO_DB_DISABLE_SSL: "True"
+          MITXPRO_EMAIL_BACKEND: django.core.mail.backends.locmem.EmailBackend
+          MITXPRO_NOTIFICATION_EMAIL_BACKEND: django.core.mail.backends.locmem.EmailBackend
+          MITXPRO_SECURE_SSL_REDIRECT: "False"
+          MITXPRO_USE_S3: "False"
+          OPENEDX_API_BASE_URL: http://localhost:18000
+          OPENEDX_API_CLIENT_ID: fake_client_id
+          OPENEDX_API_CLIENT_SECRET: fake_client_secret # pragma: allowlist secret
+          SECRET_KEY: local_unsafe_key # pragma: allowlist secret
