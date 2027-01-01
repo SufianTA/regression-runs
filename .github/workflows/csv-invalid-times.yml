@@ -1,0 +1,126 @@
+name: Check malformed event times with and without a CSV header
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/csv-invalid-times.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  roundtrip:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: MIT-LCP/wfdb-python
+          ref: d976fac8402f81a41a71fe8fdf98d7b9f9ded522
+          persist-credentials: false
+      - name: Compare invalid event times and run offline tests
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user uv
+          export PATH="$HOME/.local/bin:$PATH"
+          cat > "$RUNNER_TEMP/events.diff" <<'DIFF'
+          --- a/src/wfdb/io/convert/csv.py
+          +++ b/src/wfdb/io/convert/csv.py
+          @@ -329,16 +329,20 @@
+               Raises
+               ------
+               ValueError
+          -        If an event has no onset, or a negative onset or duration.
+          +        If an event has no onset, or an onset or duration that is not a finite,
+          +        nonnegative number.
+           
+               """
+          -    df = df.dropna(how="all")
+          -    invalid = {
+          -        "no onset": df["onset"].isna(),
+          -        "a negative onset": df["onset"] < 0,
+          -    }
+          -    if "duration" in df:
+          -        invalid["a negative duration"] = df["duration"] < 0
+          +    df = df.dropna(how="all").copy()
+          +    invalid = {"no onset": df["onset"].isna()}
+          +    for column in ("onset", "duration"):
+          +        if column not in df:
+          +            continue
+          +        # A blank duration is a point event. A failed conversion is not.
+          +        values = pd.to_numeric(df[column], errors="coerce")
+          +        invalid[f"an invalid {column}"] = df[column].notna() & ~np.isfinite(values)
+          +        invalid[f"a negative {column}"] = values < 0
+          +        df[column] = values
+               for problem, rows in invalid.items():
+                   if rows.any():
+                       raise ValueError(
+          @@ -411,7 +415,8 @@
+               Raises
+               ------
+               ValueError
+          -        If an event has no onset, or a negative onset or duration.
+          +        If an event has no onset, or an onset or duration that is not a finite,
+          +        nonnegative number.
+           
+               Notes
+               -----
+          @@ -494,7 +499,6 @@
+                       print("Converting durations to single time-point events")
+                   if not header:
+                       df_CSV.columns = ["onset", "duration", "description"]
+          -            df_CSV["duration"] = pd.to_numeric(df_CSV["duration"])
+                   df_out = format_ann_from_df(_check_events(df_CSV))
+               else:
+                   raise Exception("""The number of columns in the CSV was not
+          --- a/tests/io/test_convert.py
+          +++ b/tests/io/test_convert.py
+          @@ -1390,6 +1390,25 @@
+                   assert ann.sample.tolist() == [50, 100, 300]
+                   assert ann.aux_note == ["beat", "(noise", "noise)"]
+           
+          +    @pytest.mark.parametrize("header", [True, False])
+          +    @pytest.mark.parametrize(
+          +        "row, column",
+          +        [
+          +            ("1,bad,b", "duration"),
+          +            ("bad,1,b", "onset"),
+          +            ("1,inf,b", "duration"),
+          +            ("inf,1,b", "onset"),
+          +        ],
+          +    )
+          +    def test_invalid_time(self, tmp_path, header, row, column):
+          +        """Identify the invalid field without treating a bad duration as blank."""
+          +        csv_file = tmp_path / "events.csv"
+          +        columns = "onset,duration,description\\n" if header else ""
+          +        csv_file.write_text(f"{columns}0.5,,a\\n{row}\\n")
+          +
+          +        with pytest.raises(ValueError, match=f"Row 2 .*invalid {column}"):
+          +            csv2ann(str(csv_file), fs=100, header=header, record_only=True)
+          +
+               @pytest.mark.parametrize(
+                   "rows, match",
+                   [
+          --- /dev/null
+          +++ b/changelog.d/csv2ann-invalid-times.rst
+          @@ -0,0 +1,3 @@
+          +**Report invalid event times in csv2ann**
+          +  ``csv2ann`` now reports the row and field for nonnumeric or infinite
+          +  onsets and durations, with or without a CSV header.
+          DIFF
+          git apply --check "$RUNNER_TEMP/events.diff"
+          git apply --include=tests/io/test_convert.py "$RUNNER_TEMP/events.diff"
+          uv run --python 3.12 python -c 'import pandas; print(pandas.__version__)'
+          if uv run pytest -q tests/io/test_convert.py -k test_invalid_time > "$RUNNER_TEMP/before.log" 2>&1; then
+            echo "Unexpected pass on parent"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/before.log"
+          grep -F '8 failed' "$RUNNER_TEMP/before.log"
+          grep -F 'test_invalid_time' "$RUNNER_TEMP/before.log"
+          git apply --exclude=tests/io/test_convert.py "$RUNNER_TEMP/events.diff"
+          uv run pytest -q tests/io/test_convert.py::TestCsv2Ann
+          uv run ruff format --check .
+          uv run ruff check .
+          uv run towncrier build --draft
+          uv run pytest -q -m "not network" -n 2
+          uv run --only-group docs make -C docs html SPHINXOPTS="-W --keep-going"
+          uv run --with pandas==2.2.3 pytest -q tests/io/test_convert.py::TestCsv2Ann
