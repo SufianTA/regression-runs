@@ -1,0 +1,54 @@
+name: Replay Perma batch history with pending jobs
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/perma-batch-history.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dialogs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: SufianTA/perma
+          ref: 12f4404c12f9cbec51ae8fc434d1cf42571b333e
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check the parent and install the locked frontend dependencies
+        run: |
+          test "$(git rev-parse HEAD^)" = 40d980457c18011050f1ae2b1644972cf309639b
+          git diff --check HEAD^ HEAD
+          npm install --prefix "$RUNNER_TEMP/tooling" --no-audit --no-fund node@24.22.1 npm@11.19.0
+          echo "$RUNNER_TEMP/tooling/node_modules/.bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/tooling/node_modules/.bin:$PATH"
+          cd perma_web
+          node --version
+          npm --version
+          npm ci --no-audit --no-fund
+      - name: Verify both regressions on the original component
+        working-directory: perma_web
+        run: |
+          component=static/frontend/components/CreateLinkBatch.vue
+          git restore --source=HEAD^ -- "$component"
+          rc=0
+          npm test -- spec/frontend/dialogs.spec.js --reporter=junit --outputFile="$RUNNER_TEMP/parent.xml" || rc=$?
+          test "$rc" = 1
+          python - "$RUNNER_TEMP/parent.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          report = ET.parse(sys.argv[1])
+          failed = [case for case in report.iter('testcase') if case.find('failure') is not None]
+          for case in failed:
+              print(case.get('name'), case.find('failure').get('message', '')[:250])
+          assert len(failed) == 2 and not list(report.iter('error'))
+          for name, text in [('shows pending batch history', 'Queued.'), ('ignores a late response', 'Second folder')]:
+              case, = [case for case in failed if name in case.get('name')]
+              assert text in case.find('failure').get('message', '')
+          PY
+          git restore -- "$component"
+      - name: Run the full Vitest suite with the updated component
+        working-directory: perma_web
+        run: npm test
