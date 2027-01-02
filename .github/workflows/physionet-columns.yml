@@ -1,0 +1,46 @@
+name: Check that PhysioNet preflight scans repeated CSV columns
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/physionet-columns.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.14"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: SufianTA/physionet
+          ref: bfe025f75bbd8ae2286b952483d97a54150d262c
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install flake8 -e '.[dev]'
+      - name: Reproduce missed warnings with the original reader
+        run: |
+          test "$(git rev-parse HEAD^)" = 4a79e6f250a726f30e09c0e11d44f0356275bae9
+          git diff --check HEAD^ HEAD
+          git restore --source=HEAD^ physionet/validate/checks/privacy.py
+          rc=0
+          python -m pytest -q tests/validate/test_checks.py -k repeated_csv_columns > "$RUNNER_TEMP/before" || rc=$?
+          cat "$RUNNER_TEMP/before"
+          test "$rc" = 1
+          grep -F '2 failed, 1 passed' "$RUNNER_TEMP/before"
+          grep -F 'assert set() ==' "$RUNNER_TEMP/before"
+      - name: Check positional scanning and run the full suite
+        run: |
+          git restore physionet/validate/checks/privacy.py
+          git diff --exit-code
+          python -m pytest -q tests/validate/test_checks.py -k repeated_csv_columns
+          flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+          flake8 . --count --exit-zero --max-complexity=10 --statistics
+          python -m pytest .
