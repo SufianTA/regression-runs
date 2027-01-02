@@ -1,0 +1,38 @@
+name: Check MITx grading with dependent spanning vectors
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/mitx-vector-span.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: SufianTA/mitx-grading-library
+          ref: 068463f7283f294f94beef5868e2de096dafcde1
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Compare the parent and patch with the same answer keys
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD^)" = 7c3eed07c578b90eb890d2a84e626327978420e3
+          git diff --check HEAD^ HEAD
+          python -m pip install -r requirements-master.txt
+          file=mitxgraders/comparers/comparers.py
+          git restore --source=HEAD^ -- "$file"
+          status=0
+          python -m pytest -o addopts='' tests/comparers/test_vector_span_comparer.py -q > "$RUNNER_TEMP/before" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/before"
+          test "$status" = 1
+          grep -F '3 failed, 1 passed' "$RUNNER_TEMP/before"
+          git restore --source=HEAD -- "$file"
+          python -m pytest -o addopts='' tests/comparers/test_vector_span_comparer.py -q
+          python -m pytest --cov=mitxgraders --cov-report=term-missing
