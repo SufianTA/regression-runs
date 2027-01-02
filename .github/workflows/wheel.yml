@@ -113,7 +113,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test -f dist/regression_runs-0.9.0-py3-none-any.whl
-          gh release create v0.9.0 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Regression runs 0.9.0" \
-            --notes "Use --junit-control FILE CLASS NAME to require a passing control in both checkouts. Detect skipped or missing controls even when the patched command exits zero."
+          test -f dist/regression_runs-0.9.1-py3-none-any.whl
+          gh release create v0.9.1 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Regression runs 0.9.1" \
+            --notes "Recheck JUnit report paths after each test command so links to prior results outside the checkout cannot count as fresh evidence."

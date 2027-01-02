@@ -8,10 +8,10 @@ A test that passes on both sides of a patch can hide a bug. Run the same command
 
 ## Try it
 
-The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.9.0) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
+The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.9.1) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
 
 ```sh
-python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.9.0/regression_runs-0.9.0-py3-none-any.whl
+python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.9.1/regression_runs-0.9.1-py3-none-any.whl
 ```
 
 Try the following in an empty directory.
@@ -36,7 +36,7 @@ regression-runs --expect 'assert 9 == 10' --expect-exit 1 \
     before after -- python -m pytest -q test_grid.py --junitxml=result.xml
 ```
 
-Each checkout must start without `result.xml`. The runner leaves both reports in place for inspection. Move them before repeating the command or choose another relative filename in both flags.
+Each checkout must start without `result.xml`. The report path must resolve inside its own checkout both before and after the command runs. If your build links to a shared results directory, configure it to write a fresh local report instead. The runner leaves both reports in place for inspection. Move them before repeating the command or choose another relative filename in both flags.
 
 The original report must contain exactly one matching test with a `failure` element. The patched report must contain that same case once, with no `failure`, `error` or `skipped` element. For example, a selected case with <code>status="failed"</code> or <code>result="skipped"</code> is rejected even if it has no child elements and the command exits zero. A pass on retry can mask an intermittent failure. The selected patched case also fails the check if its XML contains a Surefire retry marker (`flakyFailure`, `flakyError`, `rerunFailure` or `rerunError`). Retries in unrelated cases do not change the selected result. Parameter IDs are part of the name. Missing, ambiguous and unreadable reports fail the check. The text condition still applies to the whole command output.
 
@@ -139,6 +139,7 @@ The links pair each proposed change with a pinned test run. The [combined workfl
 
 | Project | What to look for | Evidence |
 | --- | --- | --- |
+| [PhysioNet Build #2959](https://github.com/MIT-LCP/physionet-build/pull/2959) | The [test workflow](.github/workflows/physionet-training.yml) mounts the original template over the updated one. The assertion checks the Training link and its label before a redirect can hide the outdated link. | [One failure with the original template, then 1,412 tests with 57 skips and no failures](https://github.com/SufianTA/regression-runs/actions/runs/53108827873/attempts/2) |
 | [Perma #3948](https://github.com/harvard-lil/perma/pull/3948) | Open a pending batch from history, then switch batches before the response arrives. The dialog should keep polling and ignore the first batch’s late response. | [Two failures before, 243 tests passing after (JSDOM)](https://github.com/SufianTA/regression-runs/actions/runs/53250852018) |
 | [WFDB #1155](https://github.com/MIT-LCP/wfdb-python/pull/1155) | A trailing CSV delimiter turned description codes into event times and shifted signal channels. Both cases now raise an error. A comma inside quotes still parses. | [Two pandas versions and the offline suite](https://github.com/SufianTA/regression-runs/actions/runs/53244013463) |
 | [PhysioNet #251](https://github.com/MIT-LCP/physionet/pull/251) | With repeated CSV headers, check both the first and last field for each name. Two scans missed the first field. The control already grouped repeated matches correctly. | [Both Python versions](https://github.com/SufianTA/regression-runs/actions/runs/53237716539) |

@@ -40,8 +40,15 @@ def check_reports(directory, cases, side, diagnostic=None, *, per_case=None, con
 
     for filename, selected in reports.items():
         try:
-            report = ElementTree.parse(directory / filename)
-        except (OSError, ElementTree.ParseError, LookupError, ValueError) as exc:
+            # A build can replace a missing report or output directory with
+            # a link to a previous run after the initial path check.
+            target = (directory / filename).resolve(strict=True)
+            if not target.is_relative_to(directory.resolve()):
+                print(f"The {side} JUnit report must stay inside the working directory: {filename}",
+                      file=sys.stderr)
+                return False
+            report = ElementTree.parse(target)
+        except (OSError, RuntimeError, ElementTree.ParseError, LookupError, ValueError) as exc:
             print(f"Cannot read {side} JUnit report {filename}: {exc}", file=sys.stderr)
             return False
         for node in report.iter():

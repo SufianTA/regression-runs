@@ -413,6 +413,37 @@ class JUnitTest(unittest.TestCase):
                 self.run_reports("", "", filename=name)
             self.assertEqual(err.exception.code, 2)
 
+    def test_old_results_linked_during_command_are_not_fresh_evidence(self):
+        for side, folder in (("old", False), ("new", False), ("new", True)):
+            with self.subTest(side=side, folder=folder), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                old, new = root / "old", root / "new"
+                stale = root / "previous"
+                stale.mkdir()
+                (stale / "out.xml").write_text(self.failure if side == "old" else self.passed)
+                try:
+                    (root / "probe").symlink_to(stale, target_is_directory=True)
+                except OSError as exc:
+                    self.skipTest(f"symlinks not available: {exc}")
+                for directory, report in ((old, self.failure), (new, self.passed)):
+                    directory.mkdir()
+                    script = "from pathlib import Path\nPath('ran').touch()\n"
+                    if directory.name != side:
+                        script += f"Path('reports').mkdir()\nPath('reports/out.xml').write_text({report!r})\n"
+                    elif folder:
+                        script += "Path('reports').symlink_to('../previous', target_is_directory=True)\n"
+                    else:
+                        script += "Path('reports').mkdir()\nPath('reports/out.xml').symlink_to('../../previous/out.xml')\n"
+                    if directory == old:
+                        script += "raise ValueError('wrong value')\n"
+                    (directory / "check.py").write_text(script)
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+                    result = main(["--expect", "wrong value", "--junit-case", "reports/out.xml", "Grid", "loss",
+                                   str(old), str(new), "--", sys.executable, "check.py"])
+                self.assertEqual(result, 1)
+                self.assertIn("working directory", err.getvalue())
+                self.assertEqual((new / "ran").exists(), side == "new")
+
     def test_baseline_cannot_supply_the_patch_report(self):
         with TemporaryDirectory() as tmp:
             before, after = Path(tmp) / "old", Path(tmp) / "new"
