@@ -1,0 +1,99 @@
+name: Check that PhysioNet sampling preserves the caller's random state
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/physionet-sampling.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.14"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: MIT-LCP/physionet
+          ref: 84d120cace06729e37407f1139f5657aa904123c
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install flake8 -e '.[dev]'
+      - name: Reproduce both resets on the parent
+        run: |
+          git apply - <<'PATCH'
+          --- a/tests/validate/test_checks.py
+          +++ b/tests/validate/test_checks.py
+          @@ -2,6 +2,7 @@
+
+           import pytest
+           import csv
+          +import random
+           from pathlib import Path
+
+           from physionet.validate import ValidationConfig
+          @@ -15,6 +16,21 @@
+           from physionet.validate.models import Severity, CheckCategory
+
+
+          +@pytest.mark.parametrize("check", [check_quality, check_privacy])
+          +def test_sampling_preserves_random_state(tmp_path, check):
+          +    (tmp_path / "data.csv").write_text("id,value\n1,2\n2,4\n3,6\n4,8\n")
+          +    config = ValidationConfig(max_rows_to_scan=2, sample_large_files=True)
+          +
+          +    original = random.getstate()
+          +    try:
+          +        random.seed(123)
+          +        expected = random.getstate()
+          +        check(tmp_path, config)
+          +        assert random.getstate() == expected
+          +    finally:
+          +        random.setstate(original)
+          +
+          +
+           class TestFilesystemChecks:
+               """Tests for filesystem validation checks."""
+
+          PATCH
+          rc=0
+          python -m pytest -q tests/validate/test_checks.py -k sampling_preserves_random_state > "$RUNNER_TEMP/before" || rc=$?
+          cat "$RUNNER_TEMP/before"
+          test "$rc" = 1
+          grep -F '2 failed' "$RUNNER_TEMP/before"
+          grep -F 'assert random.getstate() == expected' "$RUNNER_TEMP/before"
+      - name: Remove both seed calls and run the project checks
+        run: |
+          git apply - <<'PATCH'
+          --- a/physionet/validate/checks/privacy.py
+          +++ b/physionet/validate/checks/privacy.py
+          @@ -251,8 +251,6 @@
+
+                           if total_rows > max_rows:
+                               # Sample evenly distributed rows
+          -                    import random
+          -                    random.seed(42)  # Deterministic sampling
+                               step = total_rows / max_rows
+                               sampled_indices = [int(i * step) for i in range(max_rows)]
+                               rows_to_scan = [all_rows[i] for i in sampled_indices]
+          --- a/physionet/validate/checks/quality.py
+          +++ b/physionet/validate/checks/quality.py
+          @@ -68,8 +68,6 @@
+                               partial_scan = True
+                               scan_scope = f", in a sample of the file's {total_rows} rows"
+                               # Sample evenly distributed rows
+          -                    import random
+          -                    random.seed(42)  # Deterministic sampling
+                               step = total_rows / max_rows
+                               sampled_indices = [int(i * step) for i in range(max_rows)]
+                               rows_to_scan = [all_rows[i] for i in sampled_indices]
+          PATCH
+          git diff --check
+          flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+          flake8 . --count --exit-zero --max-complexity=10 --statistics
+          python -m pytest -q tests/validate/test_checks.py -k sampling_preserves_random_state
+          python -m pytest .
