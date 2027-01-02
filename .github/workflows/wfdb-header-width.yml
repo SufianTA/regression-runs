@@ -1,0 +1,148 @@
+name: Detect implicit CSV indexes in WFDB signal and event files
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/wfdb-header-width.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  roundtrip:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: MIT-LCP/wfdb-python
+          ref: 1c78f96fe3c037c3d8ab13f808a0e4fe56f7cd7c
+          persist-credentials: false
+      - name: Compare CSV columns and run offline tests
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user uv
+          export PATH="$HOME/.local/bin:$PATH"
+          cat > "$RUNNER_TEMP/events.diff" <<'DIFF'
+          --- a/src/wfdb/io/convert/csv.py
+          +++ b/src/wfdb/io/convert/csv.py
+          @@ -7,6 +7,16 @@
+           
+           from wfdb.io.annotation import Annotation, format_ann_from_df, wrann
+           from wfdb.io.record import Record
+          +
+          +
+          +def _read_csv_with_header(file_name, delimiter, *, dtype=None):
+          +    """Read a CSV without letting extra fields shift data under the wrong names."""
+          +    df = pd.read_csv(file_name, delimiter=delimiter, dtype=dtype)
+          +    # When the first row is wider than the header, pandas silently uses
+          +    # the leading fields as an index instead of reporting a parsing error.
+          +    if not isinstance(df.index, pd.RangeIndex):
+          +        raise ValueError("The CSV file has more fields than the header")
+          +    return df
+           
+           
+           def csv_to_wfdb(
+          @@ -134,6 +144,11 @@
+                   The WFDB Record object representing the contents of the CSV file read.
+                   This is only returned if `record_only` is True, otherwise None.
+           
+          +    Raises
+          +    ------
+          +    ValueError
+          +        If a row has more fields than the header or the file contains no samples.
+          +
+               Notes
+               -----
+               CSVs should be in the following format:
+          @@ -170,7 +185,7 @@
+               # NOTE: No need to write input checks here since the Record class should
+               # handle them (except verifying the CSV input format which is for Pandas)
+               if header:
+          -        df_CSV = pd.read_csv(file_name, delimiter=delimiter)
+          +        df_CSV = _read_csv_with_header(file_name, delimiter)
+               else:
+                   df_CSV = pd.read_csv(file_name, delimiter=delimiter, header=None)
+               if verbose:
+          @@ -416,7 +431,7 @@
+               ------
+               ValueError
+                   If an event has no onset, or an onset or duration that is not a finite,
+          -        nonnegative number.
+          +        nonnegative number, or if a row has more fields than the header.
+           
+               Notes
+               -----
+          @@ -475,7 +490,7 @@
+               # Keep descriptions such as "001" as text. Without a header the second
+               # column can be either a description or a duration.
+               if header:
+          -        df_CSV = pd.read_csv(file_name, delimiter=delimiter, dtype={"description": str})
+          +        df_CSV = _read_csv_with_header(file_name, delimiter, dtype={"description": str})
+               else:
+                   df_CSV = pd.read_csv(
+                       file_name, delimiter=delimiter, header=None, dtype={1: str, 2: str}
+          --- a/tests/io/test_convert.py
+          +++ b/tests/io/test_convert.py
+          @@ -1199,6 +1199,14 @@
+                   path.write_text("I,II\n0.1,-0.25\n0.5,0.75\n-1.0,0.0\n")
+                   return str(path)
+           
+          +    def test_extra_csv_fields(self, tmp_path):
+          +        """The first signal must not silently become the row index."""
+          +        csv_file = tmp_path / "rec.csv"
+          +        csv_file.write_text("I,II\n0.1,1.1,2.1\n0.2,1.2,2.2\n")
+          +
+          +        with pytest.raises(ValueError, match="more fields than the header"):
+          +            csv_to_wfdb(str(csv_file), fs=100, units="mV", record_only=True)
+          +
+               def test_record_matches_written_header(self, tmp_path):
+                   """record_only returns the same fields that are written (#593)."""
+                   csv_file = self._write_csv(tmp_path / "rec.csv")
+          @@ -1323,6 +1331,23 @@
+           
+           class TestCsv2Ann:
+               """Tests for csv2ann."""
+          +
+          +    def test_extra_csv_fields(self, tmp_path):
+          +        """A trailing comma must not turn a numeric event code into an onset."""
+          +        csv_file = tmp_path / "events.csv"
+          +        csv_file.write_text("onset,description\n0.2,001,\n0.7,002,\n")
+          +
+          +        with pytest.raises(ValueError, match="more fields than the header"):
+          +            csv2ann(str(csv_file), fs=100, write_dir=str(tmp_path))
+          +        assert not (tmp_path / "events.atr").exists()
+          +
+          +    def test_quoted_delimiter(self, tmp_path):
+          +        csv_file = tmp_path / "events.csv"
+          +        csv_file.write_text('onset,description\n0.2,"start, left"\n')
+          +
+          +        ann = csv2ann(str(csv_file), fs=100, record_only=True)
+          +        assert ann.sample.tolist() == [20]
+          +        assert ann.aux_note == ["start, left"]
+           
+               def test_time_onsets(self, tmp_path):
+                   """Time onsets are converted to samples and written to write_dir."""
+          --- /dev/null
+          +++ b/changelog.d/csv-header-width.rst
+          @@ -0,0 +1,3 @@
+          +**Reject extra CSV fields before converting signals or annotations**
+          +  When the first data row has more fields than the header, ``csv_to_wfdb``
+          +  and ``csv2ann`` now raise a ValueError instead of silently shifting columns.
+          DIFF
+          git apply --check "$RUNNER_TEMP/events.diff"
+          git apply --include=tests/io/test_convert.py "$RUNNER_TEMP/events.diff"
+          uv run --python 3.12 python -c 'import pandas; print(pandas.__version__)'
+          if uv run pytest -q tests/io/test_convert.py -k "test_extra_csv_fields or test_quoted_delimiter" > "$RUNNER_TEMP/before.log" 2>&1; then
+            echo "Unexpected pass on parent"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/before.log"
+          grep -F '2 failed, 1 passed' "$RUNNER_TEMP/before.log"
+          grep -F 'DID NOT RAISE' "$RUNNER_TEMP/before.log"
+          git apply --exclude=tests/io/test_convert.py "$RUNNER_TEMP/events.diff"
+          uv run pytest -q tests/io/test_convert.py::TestCsv2Ann tests/io/test_convert.py::TestCsvToWfdb
+          uv run ruff format --check .
+          uv run ruff check .
+          uv run towncrier build --draft
+          uv run pytest -q -m "not network" -n 2
+          uv run --only-group docs make -C docs html SPHINXOPTS="-W --keep-going"
+          uv run --with pandas==2.2.3 pytest -q tests/io/test_convert.py::TestCsv2Ann tests/io/test_convert.py::TestCsvToWfdb
