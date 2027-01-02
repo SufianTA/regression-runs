@@ -1,0 +1,47 @@
+name: Replay Perma batch URL validation
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/perma-url-list.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: SufianTA/perma
+          ref: 02bfaeb01ecb76d0b46cb75f6568a55f5a886075
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Build the project test image and prepare local services
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD^)" = 40d980457c18011050f1ae2b1644972cf309639b
+          git diff --check HEAD^ HEAD
+          git show HEAD^:perma_web/api/views/link_batches.py > "$RUNNER_TEMP/parent.py"
+          docker build --target test -t perma-test:ci .
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends mkcert libnss3-tools
+          mkcert -install
+          bash make_cert.sh
+          chmod a+r perma_web/perma-test.key
+          docker compose up -d db perma-redis s3
+      - name: Confirm the parent fails the new API test
+        shell: bash
+        run: |
+          rc=0
+          docker compose run -T --rm --no-deps -v "$RUNNER_TEMP/parent.py:/perma/perma_web/api/views/link_batches.py:ro" web pytest -n 0 -q api/tests/test_link_batch_authorization.py -k non_list_urls | tee "$RUNNER_TEMP/parent.log" || rc=$?
+          test "$rc" = 1
+          grep -F 'test_non_list_urls_do_not_create_a_batch' "$RUNNER_TEMP/parent.log"
+          grep -E 'TypeError: .*not iterable|201 != 400' "$RUNNER_TEMP/parent.log"
+      - name: Check style and batch, folder and current user permissions on the patch
+        shell: bash
+        run: |
+          docker compose run -T --rm --no-deps web flake8 api/views/link_batches.py api/tests/test_link_batch_authorization.py
+          docker compose run -T --rm --no-deps web pytest -n 0 -v api/tests/test_link_batch_authorization.py api/tests/test_folder_authorization.py api/tests/test_current_user_authorization.py
