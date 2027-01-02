@@ -75,8 +75,13 @@ jobs:
           regression-runs --expect FAILED --junit-case pair.xml test_grid test_bus_count --junit-case pair.xml test_grid test_branch_count before after -- python -m pytest -q test_grid.py --junitxml=pair.xml 2>pair.err || rc=$?
           test "$rc" = 1
           grep -F 'Unexpected patch result for test_grid::test_bus_count: skipped' pair.err
+          rc=0
+          regression-runs --expect FAILED --junit-case single.xml test_grid test_bus_count --reject-other-failures before after -- python -m pytest -q test_grid.py --junitxml=single.xml 2>single.err || rc=$?
+          test "$rc" = 1
+          grep -F 'Unexpected baseline failure in single.xml: test_grid::test_branch_count' single.err
+          test ! -e after/single.xml
           sed -i '1cdef test_bus_count(): assert 10 == 10' after/test_grid.py
-          regression-runs --expect FAILED --junit-case both.xml test_grid test_bus_count --junit-case both.xml test_grid test_branch_count before after -- python -m pytest -q test_grid.py --junitxml=both.xml
+          regression-runs --expect FAILED --reject-other-failures --junit-case both.xml test_grid test_bus_count --junit-case both.xml test_grid test_branch_count before after -- python -m pytest -q test_grid.py --junitxml=both.xml
           regression-runs --expect FAILED --junit-case-failure cases.xml test_grid test_bus_count 'assert 9 == 10' --junit-case-failure cases.xml test_grid test_branch_count 'assert 5 == 6' before after -- python -m pytest -q test_grid.py --junitxml=cases.xml
           rc=0
           regression-runs --expect FAILED --junit-case-failure swapped.xml test_grid test_bus_count 'assert 5 == 6' --junit-case-failure swapped.xml test_grid test_branch_count 'assert 9 == 10' before after -- python -m pytest -q test_grid.py --junitxml=swapped.xml 2>swapped.err || rc=$?
@@ -113,7 +118,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test -f dist/regression_runs-0.9.1-py3-none-any.whl
-          gh release create v0.9.1 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Regression runs 0.9.1" \
-            --notes "Recheck JUnit report paths after each test command so links to prior results outside the checkout cannot count as fresh evidence."
+          test -f dist/regression_runs-0.10.0-py3-none-any.whl
+          gh release create v0.10.0 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Regression runs 0.10.0" \
+            --notes "Use --reject-other-failures to catch unrelated test failures and setup errors in the supplied JUnit reports on either revision."

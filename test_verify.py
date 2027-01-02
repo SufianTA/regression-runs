@@ -19,6 +19,11 @@ class VerifyTest(unittest.TestCase):
                 expected = ["--expect", "wrong value"] if default else []
                 return main([*expected, *flags, *map(str, dirs), "--", sys.executable, "test.py"])
 
+    def test_reject_other_failures_needs_a_report(self):
+        with self.assertRaises(SystemExit) as error:
+            self.check_pair("raise ValueError('wrong value')", "pass", "--reject-other-failures")
+        self.assertEqual(error.exception.code, 2)
+
     def test_fixed(self):
         self.assertEqual(self.check_pair("raise ValueError('wrong value')", "pass"), 0)
 
@@ -319,6 +324,31 @@ class JUnitTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as err:
             self.run_reports(self.failure, self.passed, extra=extra)
         self.assertEqual(err.exception.code, 2)
+
+    def test_other_failures_are_opt_in(self):
+        for fault in ('<testcase name="other"><failure/></testcase>',
+                      '<testcase name="other"><error/></testcase>',
+                      '<testcase name="other" status="FAILED"/>'):
+            with self.subTest(fault=fault):
+                old = f'<testsuite xmlns="urn:example">{self.failure}{fault}</testsuite>'
+                self.assertEqual(self.run_reports(old, self.passed), (0, True))
+                self.assertEqual(self.run_reports(
+                    old, self.passed, extra=("--reject-other-failures",),
+                ), (1, False))
+
+    def test_other_patch_error_even_if_command_returns_zero(self):
+        new = f'<testsuite>{self.passed}<testcase name="setup"><error/></testcase></testsuite>'
+        self.assertEqual(self.run_reports(
+            self.failure, new, extra=("--reject-other-failures",),
+        ), (1, True))
+
+    def test_allow_selected_failures_and_unrelated_skips(self):
+        suite = '<testsuite>{}<testcase name="optional"><skipped/></testcase></testsuite>'
+        self.assertEqual(self.run_reports(
+            suite.format(self.failure + self.failure.replace("loss", "flow")),
+            suite.format(self.passed + self.passed.replace("loss", "flow")),
+            extra=("--reject-other-failures", "--junit-case", "out.xml", "Grid", "flow"),
+        ), (0, True))
 
     def test_same_case_fails_then_passes(self):
         old = f'<testsuites><testsuite>{self.failure}</testsuite></testsuites>'

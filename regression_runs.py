@@ -32,7 +32,15 @@ def matches_lines(output, lines, side, rejected=()):
     return True
 
 
-def check_reports(directory, cases, side, diagnostic=None, *, per_case=None, controls=()):
+FAILED_STATES = {"failed", "failure", "error", "aborted", "cancelled", "canceled"}
+
+
+def case_states(node):
+    return {node.get(key, "").strip().lower() for key in ("status", "result")}
+
+
+def check_reports(directory, cases, side, diagnostic=None, *, per_case=None, controls=(),
+                  reject_other_failures=False):
     """Read each JUnit file once, even when several tests share a report."""
     reports = {}
     for filename, classname, name in cases:
@@ -56,6 +64,12 @@ def check_reports(directory, cases, side, diagnostic=None, *, per_case=None, con
                 key = (node.get("classname"), node.get("name"))
                 if key in selected:
                     selected[key].append(node)
+                elif reject_other_failures:
+                    outcomes = {child.tag.rsplit("}", 1)[-1] for child in node}
+                    if outcomes & {"failure", "error"} or case_states(node) & FAILED_STATES:
+                        print(f"Unexpected {side} failure in {filename}: {key[0]}::{key[1]}",
+                              file=sys.stderr)
+                        return False
         for (classname, name), matches in selected.items():
             key = (filename, classname, name)
             control = key in controls
@@ -71,7 +85,7 @@ def check_case(matches, classname, name, side, diagnostic, *, control=False):
               file=sys.stderr)
         return False
     # Some reporters put the outcome on the testcase instead of adding a child.
-    states = {matches[0].get(key, "").strip().lower() for key in ("status", "result")}
+    states = case_states(matches[0])
     if states & {"notrun", "disabled", "skipped", "suppressed", "ignored", "pending"}:
         print(f"{classname}::{name} did not run on the {side}.", file=sys.stderr)
         return False
@@ -79,7 +93,7 @@ def check_case(matches, classname, name, side, diagnostic, *, control=False):
     # A Surefire retry can leave a successful exit code and a failed first attempt.
     require_pass = control or side == "patch"
     if require_pass:
-        failed = states & {"failed", "failure", "error", "aborted", "cancelled", "canceled"}
+        failed = states & FAILED_STATES
         if failed:
             print(f"Unexpected {side} result for {classname}::{name}: {min(failed)}", file=sys.stderr)
             return False
@@ -149,6 +163,10 @@ def main(argv=None):
         metavar=("FILE", "CLASS", "NAME", "TEXT"),
         help="select a JUnit case and require its own baseline failure text, repeat per case",
     )
+    parser.add_argument(
+        "--reject-other-failures", action="store_true",
+        help="reject failures and errors in unselected testcases in the supplied JUnit reports",
+    )
     parser.add_argument("--timeout", default=120, type=int, help="seconds per run")
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
@@ -190,6 +208,8 @@ def main(argv=None):
         if (Path(filename), classname, name) in controls:
             parser.error(f"{classname}::{name} cannot be both a control and a failing case")
     cases = args.junit_case + args.junit_control
+    if args.reject_other_failures and not cases:
+        parser.error("--reject-other-failures requires at least one JUnit case or control")
     for filename, classname, name in cases:
         report = Path(filename)
         if report.is_absolute() or report.drive or ".." in report.parts or not report.name:
@@ -221,7 +241,8 @@ def main(argv=None):
     if not matches_lines(before.stdout, args.expect_line, "baseline", args.reject_before_line):
         return 1
     if not check_reports(args.before, cases, "baseline", args.junit_failure,
-                         per_case=per_case, controls=controls):
+                         per_case=per_case, controls=controls,
+                         reject_other_failures=args.reject_other_failures):
         return 1
     for filename, _, _ in cases:
         target = args.after / filename
@@ -238,7 +259,8 @@ def main(argv=None):
         return 1
     if not matches_lines(after.stdout, args.require_line, "patch", args.reject_line):
         return 1
-    if not check_reports(args.after, cases, "patch"):
+    if not check_reports(args.after, cases, "patch",
+                         reject_other_failures=args.reject_other_failures):
         return 1
     print("Reproduced on the baseline. Passed on the patch.")
     return 0

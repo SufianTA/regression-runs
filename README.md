@@ -8,10 +8,10 @@ A test that passes on both sides of a patch can hide a bug. Run the same command
 
 ## Try it
 
-The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.9.1) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
+The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.10.0) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
 
 ```sh
-python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.9.1/regression_runs-0.9.1-py3-none-any.whl
+python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.10.0/regression_runs-0.10.0-py3-none-any.whl
 ```
 
 Try the following in an empty directory.
@@ -74,6 +74,8 @@ regression-runs --expect FAILED \
     --junit-control result.xml test_grid test_branch_count \
     before after -- python -m pytest -q test_grid.py --junitxml=result.xml
 ```
+
+When a baseline fails both the bus count and an unrelated fixture setup, the bus count alone can still satisfy the comparison. Add `--reject-other-failures` to stop before the patch runs in that situation. It checks unselected testcases in the supplied JUnit files on both sides for failure or error elements and explicit failure states, even when a wrapper exits zero. Unrelated skips and successful retries are allowed. Use a control for a case that must run and pass cleanly.
 
 Each control must appear exactly once and pass without a skip or retry on each side. A failed control on the baseline stops the comparison before the patch runs. Repeat the option for more controls. Failure text applies only to cases expected to fail.
 
