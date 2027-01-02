@@ -36,12 +36,17 @@ jobs:
         shell: bash
         run: |
           rc=0
-          docker compose run -T --rm --no-deps -v "$RUNNER_TEMP/parent.py:/perma/perma_web/api/views/link_batches.py:ro" web pytest -n 0 -q api/tests/test_link_batch_authorization.py -k non_list_urls | tee "$RUNNER_TEMP/parent.log" || rc=$?
+          docker compose run -T --rm --no-deps -v "$RUNNER_TEMP/parent.py:/perma/perma_web/api/views/link_batches.py:ro" web pytest -n 1 -q api/tests/test_link_batch_authorization.py -k non_list_urls | tee "$RUNNER_TEMP/parent.log" || rc=$?
           test "$rc" = 1
           grep -F 'test_non_list_urls_do_not_create_a_batch' "$RUNNER_TEMP/parent.log"
           grep -E 'TypeError: .*not iterable|201 != 400' "$RUNNER_TEMP/parent.log"
       - name: Check style and batch, folder and current user permissions on the patch
         shell: bash
         run: |
+          docker compose down -v
+          docker compose up -d db perma-redis s3
           docker compose run -T --rm --no-deps web flake8 api/views/link_batches.py api/tests/test_link_batch_authorization.py
-          docker compose run -T --rm --no-deps web pytest -n 0 -v api/tests/test_link_batch_authorization.py api/tests/test_folder_authorization.py api/tests/test_current_user_authorization.py
+          docker compose run -T --rm --no-deps web pytest -n 1 -v api/tests/test_link_batch_authorization.py api/tests/test_folder_authorization.py api/tests/test_current_user_authorization.py
+      - name: Inspect local storage if setup failed
+        if: failure()
+        run: docker compose logs s3 --tail=30
