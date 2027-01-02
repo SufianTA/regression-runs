@@ -32,7 +32,7 @@ def matches_lines(output, lines, side, rejected=()):
     return True
 
 
-def check_reports(directory, cases, side, diagnostic=None, *, per_case=None):
+def check_reports(directory, cases, side, diagnostic=None, *, per_case=None, controls=()):
     """Read each JUnit file once, even when several tests share a report."""
     reports = {}
     for filename, classname, name in cases:
@@ -50,13 +50,15 @@ def check_reports(directory, cases, side, diagnostic=None, *, per_case=None):
                 if key in selected:
                     selected[key].append(node)
         for (classname, name), matches in selected.items():
-            message = (per_case or {}).get((filename, classname, name), diagnostic)
-            if not check_case(matches, classname, name, side, message):
+            key = (filename, classname, name)
+            control = key in controls
+            message = None if control else (per_case or {}).get(key, diagnostic)
+            if not check_case(matches, classname, name, side, message, control=control):
                 return False
     return True
 
 
-def check_case(matches, classname, name, side, diagnostic):
+def check_case(matches, classname, name, side, diagnostic, *, control=False):
     if len(matches) != 1:
         print(f"Found {len(matches)} results for {classname}::{name} on the {side}, expected one.",
               file=sys.stderr)
@@ -68,17 +70,18 @@ def check_case(matches, classname, name, side, diagnostic):
         return False
     outcomes = {child.tag.rsplit("}", 1)[-1] for child in matches[0]}
     # A Surefire retry can leave a successful exit code and a failed first attempt.
-    if side == "patch":
+    require_pass = control or side == "patch"
+    if require_pass:
         failed = states & {"failed", "failure", "error", "aborted", "cancelled", "canceled"}
         if failed:
-            print(f"Unexpected patch result for {classname}::{name}: {min(failed)}", file=sys.stderr)
+            print(f"Unexpected {side} result for {classname}::{name}: {min(failed)}", file=sys.stderr)
             return False
         retries = outcomes & {"flakyFailure", "flakyError", "rerunFailure", "rerunError"}
         if retries:
-            print(f"{classname}::{name} needed a retry on the patch.", file=sys.stderr)
+            print(f"{classname}::{name} needed a retry on the {side}.", file=sys.stderr)
             return False
     outcomes &= {"failure", "skipped", "error"}
-    expected = {"failure"} if side == "baseline" else set()
+    expected = set() if require_pass else {"failure"}
     if outcomes != expected:
         status = ", ".join(sorted(outcomes)) or "pass"
         print(f"Unexpected {side} result for {classname}::{name}: {status}", file=sys.stderr)
@@ -128,6 +131,10 @@ def main(argv=None):
         "--junit-case", action="append", default=[], nargs=3, metavar=("FILE", "CLASS", "NAME"),
         help="require a fresh JUnit report where the case fails and then passes, repeat for more cases",
     )
+    parser.add_argument(
+        "--junit-control", action="append", default=[], nargs=3, metavar=("FILE", "CLASS", "NAME"),
+        help="require this JUnit case to pass on both revisions, repeat for more controls",
+    )
     parser.add_argument("--junit-failure", action=BaselineCondition, metavar="TEXT",
                         help="require this text in every selected baseline case's failure message or body")
     parser.add_argument(
@@ -171,7 +178,12 @@ def main(argv=None):
             parser.error("choose either --junit-failure or --junit-case-failure")
         if not args.junit_case or not args.junit_failure.strip():
             parser.error("--junit-failure requires --junit-case and nonblank failure text")
+    controls = {(Path(path), cls, name) for path, cls, name in args.junit_control}
     for filename, classname, name in args.junit_case:
+        if (Path(filename), classname, name) in controls:
+            parser.error(f"{classname}::{name} cannot be both a control and a failing case")
+    cases = args.junit_case + args.junit_control
+    for filename, classname, name in cases:
         report = Path(filename)
         if report.is_absolute() or report.drive or ".." in report.parts or not report.name:
             parser.error("JUnit report must be relative to each working directory")
@@ -201,9 +213,10 @@ def main(argv=None):
         return 1
     if not matches_lines(before.stdout, args.expect_line, "baseline", args.reject_before_line):
         return 1
-    if not check_reports(args.before, args.junit_case, "baseline", args.junit_failure, per_case=per_case):
+    if not check_reports(args.before, cases, "baseline", args.junit_failure,
+                         per_case=per_case, controls=controls):
         return 1
-    for filename, _, _ in args.junit_case:
+    for filename, _, _ in cases:
         target = args.after / filename
         if target.exists() or target.is_symlink():
             print("Patch report already exists before the patch run.", file=sys.stderr)
@@ -218,7 +231,7 @@ def main(argv=None):
         return 1
     if not matches_lines(after.stdout, args.require_line, "patch", args.reject_line):
         return 1
-    if not check_reports(args.after, args.junit_case, "patch"):
+    if not check_reports(args.after, cases, "patch"):
         return 1
     print("Reproduced on the baseline. Passed on the patch.")
     return 0

@@ -201,6 +201,49 @@ class JUnitTest(unittest.TestCase):
                                *map(str, dirs), "--", sys.executable, "check.py"])
             return result, (dirs[1] / "ran").exists()
 
+    control = '<testcase classname="Grid" name="balance"/>'
+    select = ("--junit-control", "out.xml", "Grid", "balance")
+
+    def test_control_shares_a_report_but_not_the_failure_message(self):
+        before = self.failure.replace("<failure/>", "<failure>wrong value</failure>")
+        self.assertEqual(self.run_reports(
+            f"<testsuite>{before}{self.control}</testsuite>",
+            f"<testsuite>{self.passed}{self.control}</testsuite>",
+            diagnostic="wrong value", extra=self.select,
+        ), (0, True))
+
+    def test_bad_control_on_the_baseline_stops_before_the_patch(self):
+        for marker in ("failure", "skipped", "error", "rerunFailure"):
+            with self.subTest(marker=marker):
+                case = self.control.replace("/>", f"><{marker}/></testcase>")
+                self.assertEqual(self.run_reports(
+                    f"<testsuite>{self.failure}{case}</testsuite>",
+                    f"<testsuite>{self.passed}{self.control}</testsuite>", extra=self.select,
+                ), (1, False))
+
+    def test_control_must_run_once_on_the_patch(self):
+        for case in ("", self.control * 2, self.control.replace("/>", ' result="skipped"/>')):
+            with self.subTest(case=case):
+                self.assertEqual(self.run_reports(
+                    f"<testsuite>{self.failure}{self.control}</testsuite>",
+                    f"<testsuite>{self.passed}{case}</testsuite>", extra=self.select,
+                ), (1, True))
+
+    def test_multiple_controls(self):
+        other = self.control.replace("balance", "frequency")
+        self.assertEqual(self.run_reports(
+            f"<testsuite>{self.failure}{self.control}{other}</testsuite>",
+            f"<testsuite>{self.passed}{self.control}</testsuite>",
+            extra=(*self.select, "--junit-control", "out.xml", "Grid", "frequency"),
+        ), (1, True))
+
+    def test_control_cannot_also_be_a_regression(self):
+        with self.assertRaises(SystemExit) as err:
+            self.run_reports(self.failure, self.passed, extra=(
+                "--junit-control", "./out.xml", "Grid", "loss",
+            ))
+        self.assertEqual(err.exception.code, 2)
+
     def test_conflicting_baseline_conditions(self):
         baseline = self.failure.replace("<failure/>", "<failure>wrong value</failure>")
         for flags in [

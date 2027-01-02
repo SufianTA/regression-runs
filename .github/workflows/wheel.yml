@@ -83,6 +83,14 @@ jobs:
           test "$rc" = 1
           grep -F 'Missing failure text for test_grid::test_bus_count' swapped.err
           test ! -e after/swapped.xml
+          echo 'def test_balance(): assert 1 == 1' >> before/test_grid.py
+          echo 'def test_balance(): assert 1 == 1' >> after/test_grid.py
+          regression-runs --expect FAILED --junit-case control.xml test_grid test_bus_count --junit-control control.xml test_grid test_balance before after -- python -m pytest -q test_grid.py --junitxml=control.xml
+          sed -i '/^def test_balance/cdef test_balance(): import pytest; pytest.skip("missing fixture")' after/test_grid.py
+          rc=0
+          regression-runs --expect FAILED --junit-case lost.xml test_grid test_bus_count --junit-control lost.xml test_grid test_balance before after -- python -m pytest -q test_grid.py --junitxml=lost.xml 2>lost.err || rc=$?
+          test "$rc" = 1
+          grep -F 'Unexpected patch result for test_grid::test_balance: skipped' lost.err
       - uses: actions/upload-artifact@v4
         if: matrix.python == '3.14'
         with:
@@ -105,7 +113,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test -f dist/regression_runs-0.8.2-py3-none-any.whl
-          gh release create v0.8.2 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Regression runs 0.8.2" \
-            --notes "Reject conflicting failure text, exit codes and JUnit diagnostics before running either command. Repeated identical conditions still work."
+          test -f dist/regression_runs-0.9.0-py3-none-any.whl
+          gh release create v0.9.0 dist/*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Regression runs 0.9.0" \
+            --notes "Use --junit-control FILE CLASS NAME to require a passing control in both checkouts. Detect skipped or missing controls even when the patched command exits zero."

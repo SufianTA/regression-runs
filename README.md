@@ -8,10 +8,10 @@ A test that passes on both sides of a patch can hide a bug. Run the same command
 
 ## Try it
 
-The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.8.2) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
+The [Python wheel](https://github.com/SufianTA/regression-runs/releases/tag/v0.9.0) requires Python 3.10 or later and has no runtime dependencies. From a checkout you can also use `python verify.py` without installing.
 
 ```sh
-python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.8.2/regression_runs-0.8.2-py3-none-any.whl
+python -m pip install https://github.com/SufianTA/regression-runs/releases/download/v0.9.0/regression_runs-0.9.0-py3-none-any.whl
 ```
 
 Try the following in an empty directory.
@@ -63,6 +63,19 @@ regression-runs --expect FAILED \
 ```
 
 This runs the command once per checkout. If the two messages are swapped, verification stops before running the patch. Each selected test must pass on the patch. You can also add plain `--junit-case` checks for other tests. Use either the global failure text or one per case in a single invocation.
+
+## Keep a passing test in the comparison
+
+Suppose the patch fixes the bus count, but its test command skips the branch count. The command can still exit zero. Use `--junit-control` for a test you expect to pass in both checkouts.
+
+```sh
+regression-runs --expect FAILED \
+    --junit-case result.xml test_grid test_bus_count \
+    --junit-control result.xml test_grid test_branch_count \
+    before after -- python -m pytest -q test_grid.py --junitxml=result.xml
+```
+
+Each control must appear exactly once and pass without a skip or retry on each side. A failed control on the baseline stops the comparison before the patch runs. Repeat the option for more controls. Failure text applies only to cases expected to fail.
 
 ## Distinguish similar failures
 
@@ -126,6 +139,7 @@ The links pair each proposed change with a pinned test run. The [combined workfl
 
 | Project | What to look for | Evidence |
 | --- | --- | --- |
+| [PhysioNet #251](https://github.com/MIT-LCP/physionet/pull/251) | With repeated CSV headers, check both the first and last field for each name. Two scans missed the first field. The control already grouped repeated matches correctly. | [Both Python versions](https://github.com/SufianTA/regression-runs/actions/runs/53237716539) |
 | [PhysioNet #250](https://github.com/MIT-LCP/physionet/pull/250) | Sampling CSV rows reset the caller’s random sequence. The [workflow](.github/workflows/physionet-sampling.yml) checks that both validators fail the same state assertion on the parent and pass it on the patch. | [JUnit comparison and full suite on Python 3.10 and 3.14](https://github.com/SufianTA/regression-runs/actions/runs/53225369577) |
 | [MITx StringGrader #378](https://github.com/mitodl/mitx-grading-library/pull/378) | With two alternatives, yesterday passed as yes. Both the student response and the answer key now need a complete match. | [Two failures before, 490 Python tests passing after](https://github.com/SufianTA/regression-runs/actions/runs/53182131755) |
 | [Chronos #14 at ec249067](https://github.com/mitdbg/chronos/pull/14/commits/ec249067fea46573a45166552c4e8802b2fe6549) | After the author removed persistent mode, the CLI returned the original bytes for all six inputs, including `1e400`, whitespace and an empty file. The test uses the project's mocked workspace. | [Earlier reproduction](https://github.com/SufianTA/regression-runs/actions/runs/53102839899) and [revised CLI](https://github.com/SufianTA/regression-runs/actions/runs/53182870737) |
