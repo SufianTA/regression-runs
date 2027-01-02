@@ -17,83 +17,38 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
-          repository: MIT-LCP/physionet
-          ref: 84d120cace06729e37407f1139f5657aa904123c
+          path: runner
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: SufianTA/physionet
+          ref: c0a89ca2c7134521e488b96058018ac581b32e81
+          fetch-depth: 2
+          path: after
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install flake8 -e '.[dev]'
-      - name: Reproduce both resets on the parent
+      - name: Give both worktrees the same regression tests
         run: |
-          git apply - <<'PATCH'
-          --- a/tests/validate/test_checks.py
-          +++ b/tests/validate/test_checks.py
-          @@ -2,6 +2,7 @@
-
-           import pytest
-           import csv
-          +import random
-           from pathlib import Path
-
-           from physionet.validate import ValidationConfig
-          @@ -15,6 +16,21 @@
-           from physionet.validate.models import Severity, CheckCategory
-
-
-          +@pytest.mark.parametrize("check", [check_quality, check_privacy])
-          +def test_sampling_preserves_random_state(tmp_path, check):
-          +    (tmp_path / "data.csv").write_text("id,value\n1,2\n2,4\n3,6\n4,8\n")
-          +    config = ValidationConfig(max_rows_to_scan=2, sample_large_files=True)
-          +
-          +    original = random.getstate()
-          +    try:
-          +        random.seed(123)
-          +        expected = random.getstate()
-          +        check(tmp_path, config)
-          +        assert random.getstate() == expected
-          +    finally:
-          +        random.setstate(original)
-          +
-          +
-           class TestFilesystemChecks:
-               """Tests for filesystem validation checks."""
-
-          PATCH
-          rc=0
-          python -m pytest -q tests/validate/test_checks.py -k sampling_preserves_random_state > "$RUNNER_TEMP/before" || rc=$?
-          cat "$RUNNER_TEMP/before"
-          test "$rc" = 1
-          grep -F '2 failed' "$RUNNER_TEMP/before"
-          grep -F 'assert random.getstate() == expected' "$RUNNER_TEMP/before"
-      - name: Remove both seed calls and run the project checks
+          test "$(git -C after rev-parse HEAD^)" = 84d120cace06729e37407f1139f5657aa904123c
+          git -C after worktree add --detach ../before HEAD^
+          cp after/tests/validate/test_checks.py before/tests/validate/
+          python -m pip install flake8 -e './after[dev]'
+          for tree in before after; do
+            (cd "$tree" && python -c 'from pathlib import Path; import physionet; assert Path(physionet.__file__).resolve().is_relative_to(Path.cwd())')
+          done
+      - name: Require both state assertions to fail and then pass
         run: |
-          git apply - <<'PATCH'
-          --- a/physionet/validate/checks/privacy.py
-          +++ b/physionet/validate/checks/privacy.py
-          @@ -251,8 +251,6 @@
-
-                           if total_rows > max_rows:
-                               # Sample evenly distributed rows
-          -                    import random
-          -                    random.seed(42)  # Deterministic sampling
-                               step = total_rows / max_rows
-                               sampled_indices = [int(i * step) for i in range(max_rows)]
-                               rows_to_scan = [all_rows[i] for i in sampled_indices]
-          --- a/physionet/validate/checks/quality.py
-          +++ b/physionet/validate/checks/quality.py
-          @@ -68,8 +68,6 @@
-                               partial_scan = True
-                               scan_scope = f", in a sample of the file's {total_rows} rows"
-                               # Sample evenly distributed rows
-          -                    import random
-          -                    random.seed(42)  # Deterministic sampling
-                               step = total_rows / max_rows
-                               sampled_indices = [int(i * step) for i in range(max_rows)]
-                               rows_to_scan = [all_rows[i] for i in sampled_indices]
-          PATCH
-          git diff --check
+          python runner/verify.py --expect '2 failed' --expect-exit 1 \
+            --junit-case out.xml tests.validate.test_checks 'test_sampling_preserves_random_state[check_quality]' \
+            --junit-case out.xml tests.validate.test_checks 'test_sampling_preserves_random_state[check_privacy]' \
+            --junit-failure 'assert random.getstate() == expected' \
+            before after -- python -m pytest -q tests/validate/test_checks.py -k sampling_preserves_random_state --junitxml=out.xml
+      - name: Check the complete patch
+        working-directory: after
+        run: |
+          git diff HEAD^ HEAD --check
           flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
           flake8 . --count --exit-zero --max-complexity=10 --statistics
-          python -m pytest -q tests/validate/test_checks.py -k sampling_preserves_random_state
           python -m pytest .
