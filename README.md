@@ -139,6 +139,7 @@ The links pair each proposed change with a pinned test run. The [combined workfl
 
 | Project | What to look for | Evidence |
 | --- | --- | --- |
+| [WFDB #1155](https://github.com/MIT-LCP/wfdb-python/pull/1155) | A trailing CSV delimiter turned description codes into event times and shifted signal channels. Both cases now raise an error. A comma inside quotes still parses. | [Two pandas versions and the offline suite](https://github.com/SufianTA/regression-runs/actions/runs/53244013463) |
 | [PhysioNet #251](https://github.com/MIT-LCP/physionet/pull/251) | With repeated CSV headers, check both the first and last field for each name. Two scans missed the first field. The control already grouped repeated matches correctly. | [Both Python versions](https://github.com/SufianTA/regression-runs/actions/runs/53237716539) |
 | [PhysioNet #250](https://github.com/MIT-LCP/physionet/pull/250) | Sampling CSV rows reset the caller’s random sequence. The [workflow](.github/workflows/physionet-sampling.yml) checks that both validators fail the same state assertion on the parent and pass it on the patch. | [JUnit comparison and full suite on Python 3.10 and 3.14](https://github.com/SufianTA/regression-runs/actions/runs/53225369577) |
 | [MITx StringGrader #378](https://github.com/mitodl/mitx-grading-library/pull/378) | With two alternatives, yesterday passed as yes. Both the student response and the answer key now need a complete match. | [Two failures before, 490 Python tests passing after](https://github.com/SufianTA/regression-runs/actions/runs/53182131755) |
