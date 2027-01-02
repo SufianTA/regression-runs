@@ -1,0 +1,39 @@
+name: Doof user pagination
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/doof-users.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: SufianTA/release-script
+          ref: 54a5f0c03e64dcc081c994cc91bdbcffa383c0ce
+          fetch-depth: 2
+          persist-credentials: false
+      - run: npm install
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          python-version: "3.13"
+      - run: uv sync
+      - name: Compare user lookup on both revisions
+        run: |
+          test "$(git rev-parse HEAD^)" = 57908d58916e44d4116433968b3ce2166db19086
+          test -x bot.py
+          git diff --check HEAD^
+          git show HEAD^:bot.py > bot.py
+          rc=0
+          uv run pytest -q --no-cov bot_test.py::test_lookup_users_follows_cursor > "$RUNNER_TEMP/before" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/before"
+          test "$rc" = 1
+          grep -F 'FAILED bot_test.py::test_lookup_users_follows_cursor' "$RUNNER_TEMP/before"
+          git restore bot.py
+          uv run pytest -q --no-cov bot_test.py::test_lookup_users_follows_cursor
+      - run: uv run ruff check
+      - run: uv run pytest .
